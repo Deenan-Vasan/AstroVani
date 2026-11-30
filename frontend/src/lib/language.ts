@@ -553,6 +553,13 @@ export function palmLineFallback(line: PalmLineText | undefined, lineId: PalmLin
   const t = translatedLang(lang);
   const name = line ? palmLineName(line, lang) : (t === 'en' ? lineId.replace('_', ' ').replace(/\b\w/g, c => c.toUpperCase()) : PALM_NAMES[t][lineId]);
   const lead = t === 'hi' ? `आइए आपकी ${name} पर ध्यान दें।` : t === 'ta' ? `உங்கள் ${name}யைப் பற்றிப் பார்ப்போம்.` : `Let us focus on your ${name}.`;
+  // The fate line is optional in palmistry: many palms simply do not have a visible one.
+  // Say so, instead of treating it as a failed capture that needs a retake.
+  if (lineId === 'fate_line' && (!line || status === 'not_clear' || status === 'estimated')) {
+    return t === 'hi' ? `${lead} सभी की हथेली में भाग्य रेखा साफ़ दिखाई नहीं देती, और यह बिल्कुल सामान्य है। आपकी तस्वीर में यह रेखा स्पष्ट नहीं है, इसलिए हम इसे वैकल्पिक मानते हैं और आपकी बाकी रेखाओं पर ध्यान देते हैं। इसके लिए दोबारा कैप्चर करने की ज़रूरत नहीं है।`
+      : t === 'ta' ? `${lead} எல்லோருடைய உள்ளங்கையிலும் விதி ரேகை தெளிவாகத் தெரிவதில்லை; இது முற்றிலும் இயல்பானது. உங்கள் படத்தில் இந்த ரேகை தெளிவாக இல்லை, அதனால் இதை விருப்பத்திற்குரியதாகக் கருதி மற்ற ரேகைகளைப் பார்ப்போம். இதற்காக மீண்டும் படம் எடுக்கத் தேவையில்லை.`
+      : `${lead} Not every palm has a visible fate line, and that is completely normal. It is not clear in your captured image, so we treat it as optional and focus on your other lines. There is no need to retake the image for it.`;
+  }
   if (!line) {
     return t === 'hi' ? `${lead} इस रेखा का स्पष्ट कैप्चर किया हुआ पाठ मेरे पास अभी नहीं है। अधिक भरोसेमंद व्याख्या के लिए कृपया तेज़ और समान रोशनी में हथेली दोबारा कैप्चर करें।`
       : t === 'ta' ? `${lead} இந்த ரேகைக்கான தெளிவான வாசிப்பு என்னிடம் இன்னும் இல்லை. மேலும் நம்பகமான விளக்கத்திற்கு, பிரகாசமான சீரான வெளிச்சத்தில் உள்ளங்கையை மீண்டும் படம் எடுக்கவும்.`
