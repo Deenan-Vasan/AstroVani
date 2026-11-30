@@ -81,19 +81,20 @@ function boundsOf(points: NormalizedLandmark[]) {
 /**
  * Is the inner palm (not the back of the hand) facing the camera?
  *
- * MediaPipe reports handedness assuming a mirrored (selfie) image, and we feed it the raw
- * un-mirrored video frame, so its label is the opposite of the real hand. For a real right
- * hand with the palm to the camera, the thumb side (index knuckle) sits to the image right
- * of the pinky knuckle, which makes cross(index-wrist, pinky-wrist) negative in raw image
- * coordinates; a left hand gives the opposite sign, and turning the hand over flips it.
- * So: palm  <=>  (label === 'Left') matches (cross < 0). With no label we do not block.
+ * Handedness and the knuckle winding are combined: turning the hand over flips the
+ * winding of (wrist, index MCP, pinky MCP) but not the hand's own left/right label, so
+ * the two agree for one side of the hand and disagree for the other. Which side is "palm"
+ * depends on the detector's label convention for the (un-mirrored) frame we feed it, and
+ * that was verified empirically on a real camera: my first, theory-derived assignment was
+ * exactly inverted (back of hand passed, palm blocked), so it is flipped here.
+ * With no label we do not block.
  */
 function palmFacingCamera(points: NormalizedLandmark[], handedness?: string): boolean {
   if (!handedness || points.length < 21) return true;
   const w = points[0], idx = points[5], pk = points[17];
   const cross = (idx.x - w.x) * (pk.y - w.y) - (idx.y - w.y) * (pk.x - w.x);
   if (Math.abs(cross) < 1e-4) return true;
-  return (handedness === 'Left') === (cross < 0);
+  return (handedness === 'Left') !== (cross < 0);
 }
 
 function validatePalm(points: NormalizedLandmark[], previousCenter?: { x: number; y: number }, handedness?: string): PalmValidation {
