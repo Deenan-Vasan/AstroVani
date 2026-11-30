@@ -101,7 +101,7 @@ button { cursor: pointer; }
 /* Palm capture validation + guided focus viewport */
 .camera-stage.validating video { opacity: .9; filter: saturate(.82) contrast(1.03); }
 .camera-dim-mask { position: absolute; inset: 0; pointer-events: none; background: rgba(4,3,10,.5); }
-.camera-stage.validating .hand-guide { z-index: 3; width: 50%; height: 60%; transform: translateY(-5%); border: 2px solid rgba(210,190,145,.58); border-radius: 30%; box-shadow: 0 0 0 9999px rgba(3,2,9,.28), inset 0 0 50px rgba(244,217,151,.05), 0 0 30px rgba(177,135,255,.08); background: transparent; transition: border-color .2s ease, box-shadow .2s ease, transform .2s ease; }
+.camera-stage.validating .hand-guide { z-index: 3; width: 60%; height: 80%; transform: translateY(-1%); border: 2px solid rgba(210,190,145,.58); border-radius: 30%; box-shadow: 0 0 0 9999px rgba(3,2,9,.28), inset 0 0 50px rgba(244,217,151,.05), 0 0 30px rgba(177,135,255,.08); background: transparent; transition: border-color .2s ease, box-shadow .2s ease, transform .2s ease; }
 .camera-stage.validating .hand-guide.ready { border-color: rgba(116,236,177,.95); box-shadow: 0 0 0 9999px rgba(3,2,9,.3), inset 0 0 55px rgba(99,230,163,.06), 0 0 34px rgba(92,235,167,.28); }
 .palm-guide-copy { align-self: end; margin-bottom: 22px; display: grid; gap: 4px; justify-items: center; padding: 8px 12px; border-radius: 12px; background: rgba(5,5,11,.58); backdrop-filter: blur(7px); color: #d8c7ea; font-size: 11px; text-align: center; }
 .palm-guide-copy strong { color: #f2dea2; font-size: 13px; }

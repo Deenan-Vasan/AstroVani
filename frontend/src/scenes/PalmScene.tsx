@@ -62,7 +62,7 @@ const EMPTY_QUALITY: CameraQuality = { brightness: 0, sharpness: 0, lightingOkay
 // The guide frames the INNER PALM only (wrist to knuckles plus the thumb base); fingers may
 // rise out of the top of the frame. Box is in normalised video-frame coordinates, a little
 // wider than the drawn window because the window is a framing aid, not a hard border.
-const PALM_GUIDE = { left: 0.24, right: 0.76, top: 0.08, bottom: 0.84 };
+const PALM_GUIDE = { left: 0.20, right: 0.80, top: 0.08, bottom: 0.90 };
 const PALM_LANDMARKS = [0, 1, 2, 5, 9, 13, 17];
 function palmBoundsOf(points: NormalizedLandmark[]) {
   return boundsOf(PALM_LANDMARKS.map(i => points[i]).filter(Boolean));
@@ -116,8 +116,8 @@ function validatePalm(points: NormalizedLandmark[], previousCenter?: { x: number
   const knuckleSpan = Math.abs(points[5].x - points[17].x);
   const center = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
   const insideGuide = b.minX > PALM_GUIDE.left && b.maxX < PALM_GUIDE.right && b.minY > PALM_GUIDE.top && b.maxY < PALM_GUIDE.bottom;
-  const tooSmall = palmHeight < 0.30 || knuckleSpan < 0.09;
-  const tooBig = palmHeight > 0.85;
+  const tooSmall = palmHeight < 0.40 || knuckleSpan < 0.12;
+  const tooBig = palmHeight > 0.90;
   const sizeOkay = !tooSmall && !tooBig;
 
   // Fingers: a finger whose tip is out of frame is pointing up and counts as open. A
@@ -933,14 +933,14 @@ function enhancePalmCanvasForDisplay(source: HTMLCanvasElement) {
   // 2. Edge-preserving denoise: blur flat skin, keep strong edges as they were. The
   //    thresholds follow the measured noise level, because brightening a dim frame
   //    multiplies its sensor noise and a fixed threshold would let it through.
-  let soft = boxBlurChannel(boxBlurChannel(lum, w, h, 1), w, h, 1);
+  let soft = boxBlurChannel(lum, w, h, 1);
   const noiseSamples: number[] = [];
   for (let p = 0; p < n; p += 11) noiseSamples.push(Math.abs(lum[p] - soft[p]));
   noiseSamples.sort((a, b) => a - b);
   const sigma = (noiseSamples[Math.floor(noiseSamples.length / 2)] || 0) * 1.4826;
-  if (sigma > 3.2) soft = boxBlurChannel(boxBlurChannel(soft, w, h, 2), w, h, 1);
-  const edgeLow = Math.max(5, sigma * 2.6);
-  const edgeHigh = Math.max(18, sigma * 7);
+  if (sigma > 4.5) soft = boxBlurChannel(soft, w, h, 1);
+  const edgeLow = Math.max(3, sigma * 1.8);
+  const edgeHigh = Math.max(12, sigma * 5);
   const denoised = new Float32Array(n);
   for (let p = 0; p < n; p++) {
     const edge = Math.abs(lum[p] - soft[p]);
@@ -951,7 +951,7 @@ function enhancePalmCanvasForDisplay(source: HTMLCanvasElement) {
   // 3. Gentle CLAHE blended with the denoised tones.
   const equalized = claheLuma(denoised, w, h, 6, 8, 1.4);
   const base = new Float32Array(n);
-  for (let p = 0; p < n; p++) base[p] = denoised[p] * 0.7 + equalized[p] * 0.3;
+  for (let p = 0; p < n; p++) base[p] = denoised[p] * 0.8 + equalized[p] * 0.2;
 
   // 4. Crease sharpening above a noise floor. Fine radius defines the crease edge, the
   //    broad radius restores tonal separation of the crease valley from the skin.
@@ -1966,10 +1966,11 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       // fixed 1200x1500 analysis size, so a high-resolution capture is not shrunk and a
       // small one is not stretched more than necessary. Overlay coordinates are normalised,
       // so they line up at any size. The analysis payloads above are unchanged.
-      const displayW = Math.max(1200, Math.min(2000, nativeSource.width));
-      const displaySource = displayW === OUTPUT_WIDTH
-        ? analysisSource
-        : (nativeSource.width === displayW ? nativeSource : resampleLanczos(nativeSource, displayW, Math.round(displayW / OUTPUT_ASPECT)));
+      // Never stretch beyond the camera's real pixels: the browser scales the crop to fit
+      // the panel, which is smoother than a canvas upscale and keeps creases crisp.
+      const displaySource = nativeSource.width <= 2000
+        ? nativeSource
+        : resampleLanczos(nativeSource, 2000, Math.round(2000 / OUTPUT_ASPECT));
       setCapturedOriginal(displaySource.toDataURL('image/jpeg', 0.95));
       setViewMode('enhanced');
       setCapturedPalm(enhancePalmCanvasForDisplay(displaySource));
@@ -2049,7 +2050,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       <div className="scene-copy">
         <div className="eyebrow">CHAPTER 04 · YOUR COSMIC IMPRINT</div>
         <h2>The sky is one map. Your palm is another.</h2>
-        <p>Hold one open palm inside the guided window, about an arm's length from the camera, facing the light with no bright window behind you. When everything is ready it captures automatically after a 3-second countdown.</p>
+        <p>Hold one open palm inside the guided window, close enough that the palm fills the window, facing the light with no bright window behind you. When everything is ready it captures automatically after a 3-second countdown.</p>
       </div>
       <div className="palm-layout">
         <div className={`camera-stage glass-panel ${capturedPalm ? 'captured' : ''} ${stream ? 'validating' : ''} ${validation.ready ? 'palm-ready' : ''}`}>
@@ -2165,7 +2166,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
             ? <div className="empty-result analyzing-result"><span className="palm-spinner" aria-hidden="true" />Analyzing your palm… the line readings will appear here.</div>
             : <div className="empty-result palm-sample">
               <img className="palm-guide-img" src="/palm-guide.webp" alt="How to show your palm: inner palm flat and open inside the box with fingers above it; avoid the back of the hand and a closed fist. Heart, Head, Life and optional Fate lines are marked." width={1199} height={1312} />
-              <p className="palm-sample-caption"><strong>Show only your inner palm inside the box.</strong> Fingers can rise above it. Face the light, hold about an arm's length away, and keep the palm flat and open.</p>
+              <p className="palm-sample-caption"><strong>Show only your inner palm inside the box.</strong> Fingers can rise above it. Face the light, hold it close so the palm fills the box, and keep the palm flat and open.</p>
               <p className="palm-sample-hint">Capture a validated palm to populate the synchronized interpretation panel.</p>
             </div>}
         </div>
