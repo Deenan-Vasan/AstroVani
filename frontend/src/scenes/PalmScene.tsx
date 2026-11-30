@@ -59,8 +59,14 @@ type CameraInfo = {
 };
 
 const EMPTY_QUALITY: CameraQuality = { brightness: 0, sharpness: 0, lightingOkay: false, focusOkay: false, score: 0 };
-// Slightly wider than the drawn guide: it is a framing aid, not a hard border.
-const GUIDE = { left: 0.14, right: 0.86, top: 0.04, bottom: 0.97 };
+// The guide frames the INNER PALM only (wrist to knuckles plus the thumb base); fingers may
+// rise out of the top of the frame. Box is in normalised video-frame coordinates, a little
+// wider than the drawn window because the window is a framing aid, not a hard border.
+const PALM_GUIDE = { left: 0.24, right: 0.76, top: 0.22, bottom: 0.98 };
+const PALM_LANDMARKS = [0, 1, 2, 5, 9, 13, 17];
+function palmBoundsOf(points: NormalizedLandmark[]) {
+  return boundsOf(PALM_LANDMARKS.map(i => points[i]).filter(Boolean));
+}
 
 function normalizePalmLine(name: string): PalmLineId | undefined {
   const normalized = name.trim().toLowerCase().replace(/\s+/g, '_');
@@ -102,29 +108,31 @@ function validatePalm(points: NormalizedLandmark[], previousCenter?: { x: number
     return { ready: false, handDetected: false, insideGuide: false, sizeOkay: false, openPalm: false, palmFacing: false, upright: false, steady: false, message: 'No palm detected · place one open palm inside the guide' };
   }
 
-  const b = boundsOf(points);
-  const width = b.maxX - b.minX;
-  const height = b.maxY - b.minY;
-  const area = width * height;
+  // Judge the INNER PALM, not the whole hand: with the palm held close enough to fill the
+  // window the fingertips leave the frame, which used to fail "Position" even though the
+  // palm itself was perfectly framed and sharp.
+  const b = palmBoundsOf(points);
+  const palmHeight = b.maxY - b.minY;
+  const knuckleSpan = Math.abs(points[5].x - points[17].x);
   const center = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
-  const insideGuide = b.minX > GUIDE.left && b.maxX < GUIDE.right && b.minY > GUIDE.top && b.maxY < GUIDE.bottom;
-  const sizeOkay = area > 0.09 && area < 0.56 && height > 0.4;
+  const insideGuide = b.minX > PALM_GUIDE.left && b.maxX < PALM_GUIDE.right && b.minY > PALM_GUIDE.top && b.maxY < PALM_GUIDE.bottom;
+  const tooSmall = palmHeight < 0.30 || knuckleSpan < 0.09;
+  const tooBig = palmHeight > 0.85;
+  const sizeOkay = !tooSmall && !tooBig;
 
-  // Require four fingers to look extended relative to their MCP joints. This rejects fists
-  // and most non-palm captures without pretending to identify palm creases.
+  // Fingers: a finger whose tip is out of frame is pointing up and counts as open. A
+  // visible finger must be straight (MCP->tip distance over summed bone lengths: flat hand
+  // ~0.9+, relaxed ~0.8, fist well under 0.6) and its tip farther from the wrist than its
+  // knuckle. The distance test alone passed a fist seen from the back.
   const wrist = points[0];
-  const fingerPairs: Array<[number, number]> = [[8, 5], [12, 9], [16, 13], [20, 17]];
-  const extended = fingerPairs.filter(([tip, mcp]) => distance(points[tip], wrist) > distance(points[mcp], wrist) * 1.12).length;
-  // Straightness of each finger: MCP->tip distance over the summed bone lengths. A flat
-  // open hand is ~0.9+, a relaxed one ~0.8, a fist is well under 0.6. The distance-from-
-  // wrist test above alone passed a fist seen from the back, because the folded fingers
-  // still end up "farther from the wrist" than the knuckles in a 2D projection.
   const fingerChains: Array<[number, number, number, number]> = [[5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]];
-  const straight = fingerChains.filter(([mcp, pip, dip, tip]) => {
-    const bones = distance(points[mcp], points[pip]) + distance(points[pip], points[dip]) + distance(points[dip], points[tip]);
-    return bones > 1e-4 && distance(points[mcp], points[tip]) / bones >= 0.75;
-  }).length;
-  const openPalm = extended >= 3 && straight >= 4;
+  const openPalm = fingerChains.every(([mcp, pip, dip, tip]) => {
+    const t = points[tip];
+    if (t.y < 0.01 || t.y > 0.99 || t.x < 0.01 || t.x > 0.99) return true;
+    const bones = distance(points[mcp], points[pip]) + distance(points[pip], points[dip]) + distance(points[dip], t);
+    const straightEnough = bones > 1e-4 && distance(points[mcp], t) / bones >= 0.75;
+    return straightEnough && distance(t, wrist) > distance(points[mcp], wrist) * 1.12;
+  });
 
   // Keep the wrist-to-middle-finger axis reasonably vertical so the normalized crop is stable.
   const middleMcp = points[9];
@@ -138,9 +146,9 @@ function validatePalm(points: NormalizedLandmark[], previousCenter?: { x: number
   const ready = insideGuide && sizeOkay && openPalm && palmFacing && upright && steady;
 
   let message = 'Palm ready ✓ · hold steady and capture';
-  if (!insideGuide) message = 'Move your palm fully inside the highlighted area';
-  else if (!sizeOkay && area <= 0.09) message = 'Move your palm closer to the camera';
-  else if (!sizeOkay) message = 'Move your palm slightly farther from the camera';
+  if (!insideGuide) message = 'Place your inner palm inside the window · fingers may go above it';
+  else if (tooSmall) message = 'Move your palm closer · let it fill the window';
+  else if (tooBig) message = 'Move your palm slightly farther from the camera';
   else if (!palmFacing) message = 'Turn your hand over · show the inside of your palm to the camera, not the back of your hand';
   else if (!openPalm) message = 'Open your fingers and face your palm toward the camera';
   else if (!upright) message = 'Keep your palm upright';
@@ -1639,7 +1647,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
               lastValidLandmarksRef.current = points;
               lastValidLandmarkAtRef.current = now;
             }
-            const b = points.length ? boundsOf(points) : undefined;
+            const b = points.length >= 21 ? palmBoundsOf(points) : undefined;
             const center = b ? { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 } : undefined;
             const handedness = detection.handedness?.[0]?.[0]?.categoryName;
             const next = validatePalm(points, lastCenterRef.current, handedness);
@@ -2064,7 +2072,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
                 {cameraInfo && <small>{cameraInfo.width || 'Auto'}×{cameraInfo.height || 'Auto'}{cameraInfo.continuousFocus ? ' · AF' : ''}</small>}
               </div>
               <div className={`hand-guide ${validation.ready && cameraReady ? 'ready' : ''}`}>
-                <div className="palm-guide-copy"><strong>{countdown !== null ? `Capturing in ${countdown}…` : validation.ready && cameraReady ? 'Palm ready ✓' : validation.ready ? 'Hold for focus…' : 'Place palm here'}</strong><span>{countdown !== null ? 'Hold still · move your hand to cancel' : 'Fingers open · palm upright'}</span></div>
+                <div className="palm-guide-copy"><strong>{countdown !== null ? `Capturing in ${countdown}…` : validation.ready && cameraReady ? 'Palm ready ✓' : validation.ready ? 'Hold for focus…' : 'Place palm here'}</strong><span>{countdown !== null ? 'Hold still · move your hand to cancel' : 'Inner palm in the window · fingers open'}</span></div>
               </div>
               {countdown !== null && <div className="palm-countdown" key={countdown} aria-live="assertive"><span>{countdown}</span></div>}
               <div className="palm-readiness" aria-live="polite">
