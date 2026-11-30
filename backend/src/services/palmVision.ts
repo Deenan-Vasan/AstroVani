@@ -17,6 +17,8 @@ const lineSchema = z.object({
 
 export const palmVisionResultSchema = z.object({
   hand: z.enum(['Right', 'Left', 'Unknown']),
+  /** Which side of the hand faces the camera. 'back' means nails/knuckles, not a palm. */
+  palmSide: z.enum(['palm', 'back', 'unclear']).optional(),
   confidence: z.number().min(0).max(1),
   captureQuality: z.number().min(0).max(1),
   summary: z.string(),
@@ -193,6 +195,11 @@ Return approximate centerline coordinates for these four traditional palmistry g
 - life_line: curved crease beginning near the thumb/index web and arcing around the thumb mound toward the wrist
 - fate_line: if visibly present, a roughly vertical central crease rising from the lower palm
 
+FIRST decide which side of the hand faces the camera and report it as palmSide:
+- "palm": the inner palm is visible (palm creases, thenar/hypothenar mounds, finger pads, no fingernails).
+- "back": the BACK of the hand is visible (fingernails or nail beds, knuckle wrinkles, visible tendons/veins/hair, no palm creases). If palmSide is "back", mark ALL four lines status="not_clear" with points=[] - never trace tendons, veins or knuckle folds as palm lines.
+- "unclear": cannot tell.
+
 IMPORTANT confidence policy:
 - status="detected" when the crease is clearly traceable; confidence should normally be >= 0.70.
 - status="approximate" when the crease is visible enough to trace a useful approximate path but is not crisp; confidence may be 0.38-0.69. RETURN POINTS for approximate lines.
@@ -221,6 +228,7 @@ CV CANDIDATE CONTRACT:
 Return JSON ONLY with exactly this shape:
 {
   "hand":"Right|Left|Unknown",
+  "palmSide":"palm|back|unclear",
   "confidence":0.0,
   "captureQuality":0.0,
   "summary":"brief visual-quality summary only",
@@ -276,6 +284,7 @@ Return JSON ONLY with exactly this shape:
   if (typeof content !== 'string') throw new Error('OpenAI vision response did not contain text output.');
   const raw = JSON.parse(extractJson(content)) as {
     hand?: string;
+    palmSide?: string;
     confidence?: number;
     captureQuality?: number;
     summary?: string;
@@ -347,8 +356,10 @@ Return JSON ONLY with exactly this shape:
     };
   });
 
+  const palmSide = raw.palmSide === 'palm' || raw.palmSide === 'back' ? raw.palmSide : 'unclear';
   return palmVisionResultSchema.parse({
     hand: raw.hand === 'Right' || raw.hand === 'Left' ? raw.hand : 'Unknown',
+    palmSide,
     // `?? 0.75` does not catch a literal 0, which some vision responses return and which
     // surfaced in the UI as "0% capture quality" on an otherwise usable capture.
     confidence: positiveOr(raw.confidence, 0.75),
@@ -357,6 +368,8 @@ Return JSON ONLY with exactly this shape:
       ? raw.summary.trim()
       : 'Vision-assisted crease mapping completed on the captured palm.',
     analysisMode: 'vision',
-    lines
+    lines: palmSide === 'back'
+      ? lines.map(line => ({ ...line, detected: false, status: 'not_clear' as const, confidence: Math.min(line.confidence, 0.2), visibility: 'unclear' as const, observation: 'indeterminate', points: [] }))
+      : lines
   });
 }

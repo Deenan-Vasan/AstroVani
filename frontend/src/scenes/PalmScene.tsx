@@ -20,6 +20,8 @@ type PalmValidation = {
   insideGuide: boolean;
   sizeOkay: boolean;
   openPalm: boolean;
+  /** The inner palm (not the back of the hand) faces the camera. */
+  palmFacing: boolean;
   upright: boolean;
   steady: boolean;
   message: string;
@@ -74,9 +76,27 @@ function boundsOf(points: NormalizedLandmark[]) {
   return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
 }
 
-function validatePalm(points: NormalizedLandmark[], previousCenter?: { x: number; y: number }): PalmValidation {
+/**
+ * Is the inner palm (not the back of the hand) facing the camera?
+ *
+ * MediaPipe reports handedness assuming a mirrored (selfie) image, and we feed it the raw
+ * un-mirrored video frame, so its label is the opposite of the real hand. For a real right
+ * hand with the palm to the camera, the thumb side (index knuckle) sits to the image right
+ * of the pinky knuckle, which makes cross(index-wrist, pinky-wrist) negative in raw image
+ * coordinates; a left hand gives the opposite sign, and turning the hand over flips it.
+ * So: palm  <=>  (label === 'Left') matches (cross < 0). With no label we do not block.
+ */
+function palmFacingCamera(points: NormalizedLandmark[], handedness?: string): boolean {
+  if (!handedness || points.length < 21) return true;
+  const w = points[0], idx = points[5], pk = points[17];
+  const cross = (idx.x - w.x) * (pk.y - w.y) - (idx.y - w.y) * (pk.x - w.x);
+  if (Math.abs(cross) < 1e-4) return true;
+  return (handedness === 'Left') === (cross < 0);
+}
+
+function validatePalm(points: NormalizedLandmark[], previousCenter?: { x: number; y: number }, handedness?: string): PalmValidation {
   if (!points.length) {
-    return { ready: false, handDetected: false, insideGuide: false, sizeOkay: false, openPalm: false, upright: false, steady: false, message: 'No palm detected · place one open palm inside the guide' };
+    return { ready: false, handDetected: false, insideGuide: false, sizeOkay: false, openPalm: false, palmFacing: false, upright: false, steady: false, message: 'No palm detected · place one open palm inside the guide' };
   }
 
   const b = boundsOf(points);
@@ -102,17 +122,19 @@ function validatePalm(points: NormalizedLandmark[], previousCenter?: { x: number
   const upright = angleFromVertical < 40;
 
   const steady = previousCenter ? Math.hypot(center.x - previousCenter.x, center.y - previousCenter.y) < 0.055 : false;
-  const ready = insideGuide && sizeOkay && openPalm && upright && steady;
+  const palmFacing = palmFacingCamera(points, handedness);
+  const ready = insideGuide && sizeOkay && openPalm && palmFacing && upright && steady;
 
   let message = 'Palm ready ✓ · hold steady and capture';
   if (!insideGuide) message = 'Move your palm fully inside the highlighted area';
   else if (!sizeOkay && area <= 0.09) message = 'Move your palm closer to the camera';
   else if (!sizeOkay) message = 'Move your palm slightly farther from the camera';
+  else if (!palmFacing) message = 'Turn your hand over · show the inside of your palm to the camera, not the back of your hand';
   else if (!openPalm) message = 'Open your fingers and face your palm toward the camera';
   else if (!upright) message = 'Keep your palm upright';
   else if (!steady) message = 'Hold your palm steady for a moment';
 
-  return { ready, handDetected: true, insideGuide, sizeOkay, openPalm, upright, steady, message };
+  return { ready, handDetected: true, insideGuide, sizeOkay, openPalm, palmFacing, upright, steady, message };
 }
 
 
@@ -1450,7 +1472,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
   const [showOriginal, setShowOriginal] = useState(false);
   const [status, setStatus] = useState('Camera is off');
   const [detectorStatus, setDetectorStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
-  const [validation, setValidation] = useState<PalmValidation>({ ready: false, handDetected: false, insideGuide: false, sizeOkay: false, openPalm: false, upright: false, steady: false, message: 'Open the camera to begin' });
+  const [validation, setValidation] = useState<PalmValidation>({ ready: false, handDetected: false, insideGuide: false, sizeOkay: false, openPalm: false, palmFacing: false, upright: false, steady: false, message: 'Open the camera to begin' });
   const [palmPaths, setPalmPaths] = useState<PalmPaths | null>(null);
   const [cameraQuality, setCameraQuality] = useState<CameraQuality>(EMPTY_QUALITY);
   const [cameraInfo, setCameraInfo] = useState<CameraInfo | null>(null);
@@ -1465,6 +1487,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
     ['Position', validation.insideGuide],
     ['Size', validation.sizeOkay],
     ['Open palm', validation.openPalm],
+    ['Palm side', validation.palmFacing],
     ['Steady', validation.steady],
     ['Focus', cameraQuality.focusOkay],
     ['Lighting', cameraQuality.lightingOkay]
@@ -1602,7 +1625,8 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
             }
             const b = points.length ? boundsOf(points) : undefined;
             const center = b ? { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 } : undefined;
-            const next = validatePalm(points, lastCenterRef.current);
+            const handedness = detection.handedness?.[0]?.[0]?.categoryName;
+            const next = validatePalm(points, lastCenterRef.current, handedness);
             if (center) lastCenterRef.current = center;
 
             if (next.ready) {
@@ -1671,7 +1695,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       lastValidLandmarkAtRef.current = 0;
       lastCenterRef.current = undefined;
       readySinceRef.current = null;
-      setValidation({ ready: false, handDetected: false, insideGuide: false, sizeOkay: false, openPalm: false, upright: false, steady: false, message: 'Opening high-quality palm camera…' });
+      setValidation({ ready: false, handDetected: false, insideGuide: false, sizeOkay: false, openPalm: false, palmFacing: false, upright: false, steady: false, message: 'Opening high-quality palm camera…' });
       setStatus('Opening high-quality palm camera…');
 
       const mobile = isLikelyMobileDevice();
@@ -1915,6 +1939,16 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       setStream(null);
 
       const data = await analyzePalm(palmDataUrl, enhancedPalmDataUrl, creaseCandidateImageDataUrl, cvCandidates, thumbSide);
+      if (data.palmSide === 'back') {
+        // The vision model saw nails/knuckles, not a palm. Do not map lines or brief the
+        // agent on it; send the user back to retake with the inside of the hand showing.
+        setCapturedPalm(null);
+        setCapturedOriginal(null);
+        setResult(null);
+        setPalmPaths(null);
+        setStatus('That looks like the back of your hand · turn your hand over, show the inside of your palm, and retake');
+        return;
+      }
       // Precision-first: never draw a synthetic major crease when the photo does not
       // support it. Weak approximate candidates are rejected instead of being replaced
       // by anatomical templates that can look convincing but do not follow the user's
