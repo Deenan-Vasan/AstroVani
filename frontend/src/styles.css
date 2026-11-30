@@ -861,3 +861,6 @@ html, body, #root { height: 100%; overflow: hidden; }
 @keyframes palmScan { 0% { top: 4%; opacity: 0; } 12% { opacity: 1; } 88% { opacity: 1; } 100% { top: 96%; opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .palm-spinner, .palm-scan-line { animation-duration: 3s; } }
 .camera-stage .camera-status, .camera-stage .camera-actions { z-index: 8; }
+
+/* Full uncropped frame: show everything, no cover-crop. */
+.camera-stage.captured .captured-palm.full-frame { object-fit: contain; background: #05040a; }

@@ -367,7 +367,7 @@ function buildPalmRectification(
   // then near-lossless, and the single Lanczos pass afterwards handles the resize.
   const spanPx = Math.hypot((indexMcp.x - wrist.x) * sourceW, (indexMcp.y - wrist.y) * sourceH);
   const canonicalSpan = Math.hypot((target[1].x - target[0].x) * OUTPUT_ASPECT, target[1].y - target[0].y) || 0.72;
-  const nativeHeight = Math.round(Math.max(600, Math.min(2000, spanPx / canonicalSpan)));
+  const nativeHeight = Math.round(Math.max(600, Math.min(2500, spanPx / canonicalSpan)));
 
   return {
     transform,
@@ -902,9 +902,11 @@ function enhancePalmCanvasForDisplay(source: HTMLCanvasElement) {
       return 255;
     };
     const med = percentile(0.5);
-    if (med < 105) {
+    // Brighten any palm whose median sits below ~135 (a backlit palm is typically 90-125),
+    // aiming at a natural skin mid-tone (~140) without clipping highlights.
+    if (med < 135) {
       const hi = Math.max(percentile(0.985), 150);
-      const gamma = Math.max(0.6, Math.min(1, Math.log(0.46) / Math.log(Math.max(0.12, med / hi))));
+      const gamma = Math.max(0.55, Math.min(1, Math.log(0.55) / Math.log(Math.max(0.12, med / hi))));
       const lut = new Uint8ClampedArray(256);
       for (let v = 0; v < 256; v++) lut[v] = 255 * Math.pow(Math.min(1, v / hi), gamma);
       for (let i = 0; i < data.length; i += 4) {
@@ -1481,7 +1483,9 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
   const [capturedPalm, setCapturedPalm] = useState<string | null>(null);
   // Unprocessed copy of the captured palm, so the user can compare with the enhanced view.
   const [capturedOriginal, setCapturedOriginal] = useState<string | null>(null);
-  const [showOriginal, setShowOriginal] = useState(false);
+  // Full uncropped camera frame at native resolution, for checking nothing was lost to the crop.
+  const [capturedFull, setCapturedFull] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'enhanced' | 'original' | 'full'>('enhanced');
   const [status, setStatus] = useState('Camera is off');
   const [detectorStatus, setDetectorStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [validation, setValidation] = useState<PalmValidation>({ ready: false, handDetected: false, insideGuide: false, sizeOkay: false, openPalm: false, palmFacing: false, upright: false, steady: false, message: 'Open the camera to begin' });
@@ -1695,7 +1699,8 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       setStream(null);
       setCapturedPalm(null);
       setCapturedOriginal(null);
-      setShowOriginal(false);
+      setCapturedFull(null);
+      setViewMode('enhanced');
       setResult(null);
       setPalmPaths(null);
       setCameraQuality(EMPTY_QUALITY);
@@ -1764,23 +1769,26 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       }
 
       // More real pixels across the palm = more crease detail. Ask the (cloned) palm track
-      // for up to 2560x1440 (1920 wide on phones) when the camera supports it, keeping the
-      // 16:9 shape so landmark/crop maths is unchanged. Cameras that top out at 1080p simply
-      // ignore this. The call stream is untouched in effect: Agora scales to its own
-      // encoder profile, and the clone is stopped right after capture.
+      // for 4K (3840x2160) and step down to the largest size this camera really supports
+      // (2560x1440, then whatever it reports as its maximum). A camera that tops out at
+      // 1080p simply keeps 1080p. The clone is stopped right after capture and Agora scales
+      // the shared source to its own encoder profile for the call.
       const maxW = Number(capabilities.width?.max || 0);
       const maxH = Number(capabilities.height?.max || 0);
-      const currentW = Number((track.getSettings?.() ?? settings).width || 0);
-      const wantW = Math.min(maxW, mobile ? 1920 : 2560);
-      if (wantW > currentW && maxH) {
-        try {
-          await track.applyConstraints({
-            width: { ideal: wantW },
-            height: { ideal: Math.min(maxH, Math.round(wantW * 9 / 16)) },
-            frameRate: { ideal: 30 }
-          });
-        } catch (resolutionError) {
-          console.warn('[Palmistry] Higher palm-camera resolution unavailable; keeping the current resolution', resolutionError);
+      const startW = Number((track.getSettings?.() ?? settings).width || 0);
+      if (maxW > startW && maxH) {
+        const ladder = Array.from(new Set([3840, 2560, maxW].filter(w => w > startW && w <= maxW))).sort((x, y) => y - x);
+        for (const wantW of ladder) {
+          try {
+            await track.applyConstraints({
+              width: { ideal: wantW },
+              height: { ideal: Math.min(maxH, Math.round(wantW * 9 / 16)) },
+              frameRate: { ideal: 30 }
+            });
+            if (Number(track.getSettings?.().width || 0) >= Math.min(wantW, maxW) * 0.9) break;
+          } catch (resolutionError) {
+            console.warn(`[Palmistry] ${wantW}px palm-camera resolution unavailable; trying a lower one`, resolutionError);
+          }
         }
       }
       console.log('[Palmistry] Camera capabilities', { maxW, maxH, focusMode: capabilities.focusMode, settings: track.getSettings?.() });
@@ -1868,6 +1876,21 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       }
       candidates.sort((a, b) => b.quality.score - a.quality.score);
       const best = candidates[0];
+      // Keep the complete, uncropped camera frame too (native resolution, mirrored like the
+      // preview) so the crop can be checked against the whole picture.
+      try {
+        const full = document.createElement('canvas');
+        full.width = video.videoWidth || sourceW;
+        full.height = video.videoHeight || sourceH;
+        const fullCtx = full.getContext('2d');
+        if (fullCtx) {
+          if (mirror) { fullCtx.translate(full.width, 0); fullCtx.scale(-1, 1); }
+          fullCtx.drawImage(video, 0, 0, full.width, full.height);
+          setCapturedFull(full.toDataURL('image/jpeg', 0.92));
+        }
+      } catch (fullFrameError) {
+        console.warn('[Palmistry] Could not keep the full frame', fullFrameError);
+      }
       if (!best) throw new Error('No camera frame was available.');
 
       // The live gate (sharpness 5.0) already passed; only refuse here for clearly bad frames.
@@ -1927,16 +1950,16 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       // user sees is enhanced. This keeps vision analysis working from true pixel data
       // while compensating, for display purposes, for the softness inherent in a
       // cropped-and-upscaled capture.
-      // Display uses the native crop resolution (clamped to 1200-1600 wide) instead of the
+      // Display uses the native crop resolution (clamped to 1200-2000 wide) instead of the
       // fixed 1200x1500 analysis size, so a high-resolution capture is not shrunk and a
       // small one is not stretched more than necessary. Overlay coordinates are normalised,
       // so they line up at any size. The analysis payloads above are unchanged.
-      const displayW = Math.max(1200, Math.min(1600, nativeSource.width));
+      const displayW = Math.max(1200, Math.min(2000, nativeSource.width));
       const displaySource = displayW === OUTPUT_WIDTH
         ? analysisSource
         : (nativeSource.width === displayW ? nativeSource : resampleLanczos(nativeSource, displayW, Math.round(displayW / OUTPUT_ASPECT)));
       setCapturedOriginal(displaySource.toDataURL('image/jpeg', 0.95));
-      setShowOriginal(false);
+      setViewMode('enhanced');
       setCapturedPalm(enhancePalmCanvasForDisplay(displaySource));
       setCameraQuality(best.quality);
       cameraQualityRef.current = best.quality;
@@ -1956,6 +1979,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
         // agent on it; send the user back to retake with the inside of the hand showing.
         setCapturedPalm(null);
         setCapturedOriginal(null);
+        setCapturedFull(null);
         setResult(null);
         setPalmPaths(null);
         setStatus('That looks like the back of your hand · turn your hand over, show the inside of your palm, and retake');
@@ -2018,7 +2042,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       <div className="palm-layout">
         <div className={`camera-stage glass-panel ${capturedPalm ? 'captured' : ''} ${stream ? 'validating' : ''} ${validation.ready ? 'palm-ready' : ''}`}>
           {!capturedPalm && <video ref={videoRef} className={mirrorCameraRef.current ? '' : 'camera-native'} autoPlay playsInline muted />}
-          {capturedPalm && <img className="captured-palm" src={showOriginal && capturedOriginal ? capturedOriginal : capturedPalm} alt="Normalized captured palm" />}
+          {capturedPalm && <img className={`captured-palm ${viewMode === 'full' ? 'full-frame' : ''}`} src={viewMode === 'full' && capturedFull ? capturedFull : viewMode === 'original' && capturedOriginal ? capturedOriginal : capturedPalm} alt="Captured palm" />}
           {analyzing && (
             <div className="palm-analyzing" role="status" aria-live="polite">
               <div className="palm-scan-line" aria-hidden="true" />
@@ -2049,7 +2073,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
             </>
           )}
 
-          {capturedPalm && palmPaths && (
+          {capturedPalm && palmPaths && viewMode !== 'full' && (
             <svg className="palm-line-overlay" viewBox="0 0 100 125" preserveAspectRatio="xMidYMid slice" aria-label="Vision-assisted palm crease guides">
               {(Object.entries(palmPaths) as Array<[PalmLineId, PalmPaths[PalmLineId]]>).map(([id, meta]) => (
                 <g key={id} className={`palm-trace ${id} ${meta.status} ${focusLine === id ? 'active' : focusLine ? 'dimmed' : ''}`}>
@@ -2062,7 +2086,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
             </svg>
           )}
 
-          {capturedPalm && showDebug && captureDebug && <CaptureDebugOverlay debug={captureDebug} />}
+          {capturedPalm && viewMode !== 'full' && showDebug && captureDebug && <CaptureDebugOverlay debug={captureDebug} />}
 
           {capturedPalm && palmPaths && (
             <div className="palm-trace-legend" aria-label="Palm trace confidence legend">
@@ -2087,7 +2111,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
           <div className={`camera-status ${captureEnabled ? 'ready' : ''}`}>{analyzing ? <span className="palm-spinner small" aria-hidden="true" /> : <span className="live-dot" />} {status}</div>
           <div className="camera-actions">
             <button className="ghost-btn" onClick={startCamera}>{capturedPalm ? 'Retake Palm' : 'Open Palm Camera'}</button>
-            {capturedPalm && capturedOriginal && <button className="ghost-btn" onClick={() => setShowOriginal(v => !v)}>{showOriginal ? 'Show enhanced' : 'Show original'}</button>}
+            {capturedPalm && capturedOriginal && <button className="ghost-btn" onClick={() => setViewMode(v => v === 'enhanced' ? 'original' : v === 'original' ? (capturedFull ? 'full' : 'enhanced') : 'enhanced')}>{viewMode === 'enhanced' ? 'Show original' : viewMode === 'original' ? (capturedFull ? 'Show full frame' : 'Show enhanced') : 'Show enhanced'}</button>}
             {!capturedPalm && <button className="primary-btn" onClick={capture} disabled={!captureEnabled}>{isBurstCapturing ? 'Selecting Best Frame…' : 'Capture Palm'}</button>}
           </div>
           {stream && cameraInfo && <div className="camera-device-chip" title={cameraInfo.label}>{cameraInfo.label.startsWith('Agora camera') ? 'Agora camera' : cameraInfo.facingMode === 'environment' ? 'Rear camera' : 'Front camera'} · {cameraInfo.width || 'auto'}×{cameraInfo.height || 'auto'}{detectorSource ? ` · detector: ${detectorSource}` : ''}{validation.handLabel ? ` · MP ${validation.handLabel} · ${validation.palmFacing ? 'palm' : 'back'}` : ''}</div>}
