@@ -910,11 +910,13 @@ function enhancePalmCanvasForDisplay(source: HTMLCanvasElement) {
       return 255;
     };
     const med = percentile(0.5);
-    // Brighten any palm whose median sits below ~135 (a backlit palm is typically 90-125),
-    // aiming at a natural skin mid-tone (~140) without clipping highlights.
-    if (med < 135) {
+    // Brighten any palm whose median sits below ~165 towards a light, even ~175 mid-tone
+    // (a backlit webcam palm is typically 90-125; a well-lit reference photo is ~190+),
+    // without clipping highlights. Local contrast and sharpening below bring the creases
+    // back after the lift.
+    if (med < 165) {
       const hi = Math.max(percentile(0.985), 150);
-      const gamma = Math.max(0.55, Math.min(1, Math.log(0.55) / Math.log(Math.max(0.12, med / hi))));
+      const gamma = Math.max(0.42, Math.min(1, Math.log(0.69) / Math.log(Math.max(0.12, med / hi))));
       const lut = new Uint8ClampedArray(256);
       for (let v = 0; v < 256; v++) lut[v] = 255 * Math.pow(Math.min(1, v / hi), gamma);
       for (let i = 0; i < data.length; i += 4) {
@@ -2145,7 +2147,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
               </div>
             </div>
           )}
-          {!stream && !capturedPalm && <div className="camera-placeholder">✋<span>Open the palm camera to begin</span></div>}
+          {!stream && !capturedPalm && <div className="camera-placeholder palm-placeholder"><PalmSampleGuide /><span>Open the palm camera to begin</span></div>}
 
           {!capturedPalm && stream && (
             <>
@@ -2244,7 +2246,6 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
           </> : analyzing
             ? <div className="empty-result analyzing-result"><span className="palm-spinner" aria-hidden="true" />Analyzing your palm… the line readings will appear here.</div>
             : <div className="empty-result palm-sample">
-              <PalmSampleGuide />
               <PalmAvoidGuide />
               <p className="palm-sample-caption"><strong>Show only your inner palm inside the box.</strong> Fingers can rise above it. Face the light, hold about an arm's length away, and keep the palm flat and open.</p>
               <p className="palm-sample-hint">Capture a validated palm to populate the synchronized interpretation panel.</p>
