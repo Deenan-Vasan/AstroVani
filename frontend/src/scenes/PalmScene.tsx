@@ -24,6 +24,8 @@ type PalmValidation = {
   palmFacing: boolean;
   upright: boolean;
   steady: boolean;
+  /** Detector's raw handedness label, shown in the camera chip to debug the palm-side check. */
+  handLabel?: string;
   message: string;
 };
 
@@ -112,7 +114,16 @@ function validatePalm(points: NormalizedLandmark[], previousCenter?: { x: number
   const wrist = points[0];
   const fingerPairs: Array<[number, number]> = [[8, 5], [12, 9], [16, 13], [20, 17]];
   const extended = fingerPairs.filter(([tip, mcp]) => distance(points[tip], wrist) > distance(points[mcp], wrist) * 1.12).length;
-  const openPalm = extended >= 3;
+  // Straightness of each finger: MCP->tip distance over the summed bone lengths. A flat
+  // open hand is ~0.9+, a relaxed one ~0.8, a fist is well under 0.6. The distance-from-
+  // wrist test above alone passed a fist seen from the back, because the folded fingers
+  // still end up "farther from the wrist" than the knuckles in a 2D projection.
+  const fingerChains: Array<[number, number, number, number]> = [[5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]];
+  const straight = fingerChains.filter(([mcp, pip, dip, tip]) => {
+    const bones = distance(points[mcp], points[pip]) + distance(points[pip], points[dip]) + distance(points[dip], points[tip]);
+    return bones > 1e-4 && distance(points[mcp], points[tip]) / bones >= 0.75;
+  }).length;
+  const openPalm = extended >= 3 && straight >= 4;
 
   // Keep the wrist-to-middle-finger axis reasonably vertical so the normalized crop is stable.
   const middleMcp = points[9];
@@ -134,7 +145,7 @@ function validatePalm(points: NormalizedLandmark[], previousCenter?: { x: number
   else if (!upright) message = 'Keep your palm upright';
   else if (!steady) message = 'Hold your palm steady for a moment';
 
-  return { ready, handDetected: true, insideGuide, sizeOkay, openPalm, palmFacing, upright, steady, message };
+  return { ready, handDetected: true, insideGuide, sizeOkay, openPalm, palmFacing, upright, steady, handLabel: handedness, message };
 }
 
 
@@ -2078,7 +2089,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
             {capturedPalm && capturedOriginal && <button className="ghost-btn" onClick={() => setShowOriginal(v => !v)}>{showOriginal ? 'Show enhanced' : 'Show original'}</button>}
             {!capturedPalm && <button className="primary-btn" onClick={capture} disabled={!captureEnabled}>{isBurstCapturing ? 'Selecting Best Frame…' : 'Capture Palm'}</button>}
           </div>
-          {stream && cameraInfo && <div className="camera-device-chip" title={cameraInfo.label}>{cameraInfo.label.startsWith('Agora camera') ? 'Agora camera' : cameraInfo.facingMode === 'environment' ? 'Rear camera' : 'Front camera'} · {cameraInfo.width || 'auto'}×{cameraInfo.height || 'auto'}{detectorSource ? ` · detector: ${detectorSource}` : ''}</div>}
+          {stream && cameraInfo && <div className="camera-device-chip" title={cameraInfo.label}>{cameraInfo.label.startsWith('Agora camera') ? 'Agora camera' : cameraInfo.facingMode === 'environment' ? 'Rear camera' : 'Front camera'} · {cameraInfo.width || 'auto'}×{cameraInfo.height || 'auto'}{detectorSource ? ` · detector: ${detectorSource}` : ''}{validation.handLabel ? ` · MP ${validation.handLabel} · ${validation.palmFacing ? 'palm' : 'back'}` : ''}</div>}
           <canvas ref={canvasRef} hidden />
         </div>
         <div className="palm-result glass-panel">
