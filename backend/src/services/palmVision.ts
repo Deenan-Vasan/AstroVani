@@ -17,6 +17,8 @@ const lineSchema = z.object({
 
 export const palmVisionResultSchema = z.object({
   hand: z.enum(['Right', 'Left', 'Unknown']),
+  /** Which side of the hand faces the camera. 'back' means nails/knuckles, not a palm. */
+  palmSide: z.enum(['palm', 'back', 'unclear']).optional(),
   confidence: z.number().min(0).max(1),
   captureQuality: z.number().min(0).max(1),
   summary: z.string(),
@@ -114,7 +116,7 @@ function plausible(id: LineId, points: Array<[number, number]>, thumbSide?: 'lef
     // The life line arcs around the thenar mound: it must stay on the thumb half and
     // reach down toward the wrist rather than cutting straight across the palm.
     if (id === 'life_line') return height >= 0.28 && avgT <= 0.46 && maxY >= 0.62 && minY <= 0.52;
-    if (id === 'fate_line') return height >= 0.24 && width <= 0.30 && avgX >= 0.34 && avgX <= 0.68;
+    if (id === 'fate_line') return height >= 0.20 && width <= 0.36 && avgX >= 0.30 && avgX <= 0.72;
     return true;
   }
 
@@ -193,6 +195,11 @@ Return approximate centerline coordinates for these four traditional palmistry g
 - life_line: curved crease beginning near the thumb/index web and arcing around the thumb mound toward the wrist
 - fate_line: if visibly present, a roughly vertical central crease rising from the lower palm
 
+FIRST decide which side of the hand faces the camera and report it as palmSide:
+- "palm": the inner palm is visible (palm creases, thenar/hypothenar mounds, finger pads, no fingernails).
+- "back": the BACK of the hand is visible (fingernails or nail beds, knuckle wrinkles, visible tendons/veins/hair, no palm creases). If palmSide is "back", mark ALL four lines status="not_clear" with points=[] - never trace tendons, veins or knuckle folds as palm lines.
+- "unclear": cannot tell.
+
 IMPORTANT confidence policy:
 - status="detected" when the crease is clearly traceable; confidence should normally be >= 0.70.
 - status="approximate" when the crease is visible enough to trace a useful approximate path but is not crisp; confidence may be 0.38-0.69. RETURN POINTS for approximate lines.
@@ -214,13 +221,14 @@ CV CANDIDATE CONTRACT:
 - Set candidateId to the selected candidate id, or null if none match.
 - Do NOT select a candidate merely because its CV score is high. Verify the path against the original photograph and the anatomy definition above.
 - For life_line specifically, reject a straight diagonal path through the palm center; it should arc down the thumb/thenar side.
-- For fate_line, prefer a roughly central vertical path.
+- For fate_line, prefer a roughly central vertical path. It is often faint: if ANY continuous central vertical crease rising from the lower palm toward the middle finger is discernible, return it as approximate (do not return not_clear just because it is fainter than the other lines). If there is genuinely no such crease, return not_clear - never invent one.
 - If a candidate is a good approximate match, select it even when the crease is not perfectly crisp.
 - observation must describe ONLY a directly visible morphology of that named crease: continuous, broken, forked, chained, or faint. If the trace is approximate/unclear or the morphology cannot be verified, return indeterminate. Never infer a break from a gap caused by glare, blur, overlay, crop, or low contrast.
 
 Return JSON ONLY with exactly this shape:
 {
   "hand":"Right|Left|Unknown",
+  "palmSide":"palm|back|unclear",
   "confidence":0.0,
   "captureQuality":0.0,
   "summary":"brief visual-quality summary only",
@@ -276,6 +284,7 @@ Return JSON ONLY with exactly this shape:
   if (typeof content !== 'string') throw new Error('OpenAI vision response did not contain text output.');
   const raw = JSON.parse(extractJson(content)) as {
     hand?: string;
+    palmSide?: string;
     confidence?: number;
     captureQuality?: number;
     summary?: string;
@@ -310,7 +319,9 @@ Return JSON ONLY with exactly this shape:
       // a moderate score. Without rectification nothing constrains the framing, so the
       // original stricter gate is kept - that is what previously let a hand-silhouette
       // edge through as a confident "Life line".
-      const gate = thumbSide ? { combined: 0.40, anatomical: 0.38 } : { combined: 0.64, anatomical: 0.62 };
+      const gate = thumbSide
+        ? (id === 'fate_line' ? { combined: 0.30, anatomical: 0.30 } : { combined: 0.40, anatomical: 0.38 })
+        : { combined: 0.64, anatomical: 0.62 };
       if (fallbackCv && fallbackCv.combinedScore >= gate.combined && fallbackCv.anatomicalScore >= gate.anatomical) {
         points = sortAndDedupe(fallbackCv.points);
         geometryOkay = true;
@@ -326,7 +337,7 @@ Return JSON ONLY with exactly this shape:
     if (geometryOkay && points.length >= 4) {
       if (selectedCv && (candidate?.status === 'detected' || fusedConfidence >= 0.72)) status = 'detected';
       else if (candidate?.status === 'detected' && fusedConfidence >= 0.62) status = 'detected';
-      else if (candidate?.status === 'approximate' || fusedConfidence >= (thumbSide ? 0.34 : 0.48) || (cv?.combinedScore ?? 0) >= (thumbSide ? 0.42 : 0.64)) status = 'approximate';
+      else if (candidate?.status === 'approximate' || fusedConfidence >= (thumbSide ? (id === 'fate_line' ? 0.28 : 0.34) : 0.48) || (cv?.combinedScore ?? 0) >= (thumbSide ? (id === 'fate_line' ? 0.30 : 0.42) : 0.64)) status = 'approximate';
     }
 
     const drawable = status !== 'not_clear';
@@ -347,8 +358,10 @@ Return JSON ONLY with exactly this shape:
     };
   });
 
+  const palmSide = raw.palmSide === 'palm' || raw.palmSide === 'back' ? raw.palmSide : 'unclear';
   return palmVisionResultSchema.parse({
     hand: raw.hand === 'Right' || raw.hand === 'Left' ? raw.hand : 'Unknown',
+    palmSide,
     // `?? 0.75` does not catch a literal 0, which some vision responses return and which
     // surfaced in the UI as "0% capture quality" on an otherwise usable capture.
     confidence: positiveOr(raw.confidence, 0.75),
@@ -357,6 +370,8 @@ Return JSON ONLY with exactly this shape:
       ? raw.summary.trim()
       : 'Vision-assisted crease mapping completed on the captured palm.',
     analysisMode: 'vision',
-    lines
+    lines: palmSide === 'back'
+      ? lines.map(line => ({ ...line, detected: false, status: 'not_clear' as const, confidence: Math.min(line.confidence, 0.2), visibility: 'unclear' as const, observation: 'indeterminate', points: [] }))
+      : lines
   });
 }

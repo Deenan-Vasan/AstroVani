@@ -34,6 +34,8 @@ export type PalmPoint = [number, number];
 
 export type PalmResult = {
   hand: string;
+  /** Which side of the hand faces the camera, as judged by the vision model. */
+  palmSide?: 'palm' | 'back' | 'unclear';
   confidence: number;
   captureQuality: number;
   summary: string;

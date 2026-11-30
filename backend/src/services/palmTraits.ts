@@ -7,25 +7,40 @@ type Line = {
   points: Array<[number, number]>;
 };
 
-/** Straight-line span and the ratio of path length to that span (1 = straight). */
-function shape(points: Line['points']) {
-  if (points.length < 4) return undefined;
+/** Moving-average smoothing (endpoints kept) so tracker jitter is not read as shape. */
+function smooth(points: Line['points'], radius = 2): Line['points'] {
+  return points.map((p, i) => {
+    if (i === 0 || i === points.length - 1) return p;
+    const lo = Math.max(0, i - radius), hi = Math.min(points.length - 1, i + radius);
+    let x = 0, y = 0;
+    for (let j = lo; j <= hi; j++) { x += points[j][0]; y += points[j][1]; }
+    const n = hi - lo + 1;
+    return [x / n, y / n] as [number, number];
+  });
+}
+
+/** Straight-line span, path/span ratio (1 = straight) and the count of large bends. */
+function shape(rawPoints: Line['points']) {
+  if (rawPoints.length < 4) return undefined;
+  const points = smooth(smooth(rawPoints));
   let path = 0;
   for (let i = 1; i < points.length; i++) path += Math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1]);
   const first = points[0], last = points[points.length - 1];
   const span = Math.hypot(last[0] - first[0], last[1] - first[1]);
   if (span < 0.05) return undefined;
-  // Sign changes in direction along the dominant axis = wiggles.
+  // A "bend" is a reversal whose swing from the previous extreme is large (hysteresis),
+  // so small wiggles from path tracking never count.
   const horizontal = Math.abs(last[0] - first[0]) >= Math.abs(last[1] - first[1]);
-  let turns = 0, prev = 0;
-  for (let i = 1; i < points.length; i++) {
-    const d = horizontal ? points[i][1] - points[i - 1][1] : points[i][0] - points[i - 1][0];
-    if (Math.abs(d) < 0.006) continue;
-    const sign = Math.sign(d);
-    if (prev && sign !== prev) turns++;
-    prev = sign;
+  const values = points.map(p => (horizontal ? p[1] : p[0]));
+  const SWING = 0.04;
+  let bends = 0, extreme = values[0], dir = 0;
+  for (const v of values) {
+    if (dir >= 0 && v > extreme) { extreme = v; dir = 1; }
+    else if (dir <= 0 && v < extreme) { extreme = v; dir = -1; }
+    else if (dir === 1 && extreme - v >= SWING) { bends++; dir = -1; extreme = v; }
+    else if (dir === -1 && v - extreme >= SWING) { bends++; dir = 1; extreme = v; }
   }
-  return { span, curl: path / span, turns };
+  return { span, curl: path / span, turns: bends };
 }
 
 const MEANING: Record<string, { long: string; short: string; curved: string; straight: string }> = {
@@ -73,7 +88,8 @@ export function palmLineSpecifics(line: Line): string | undefined {
   const parts: string[] = [];
   parts.push(long ? 'long' : short ? 'short' : 'medium-length');
   parts.push(curved ? 'noticeably curved' : straight ? 'fairly straight' : 'gently curved');
-  if (s.turns >= 3) parts.push('slightly wavy');
+  // Only a clearly traced line with several large bends is called wavy.
+  if (line.status === 'detected' && s.turns >= 3) parts.push('wavy');
 
   const meanings = [long ? meaning.long : short ? meaning.short : '', curved ? meaning.curved : straight ? meaning.straight : '']
     .filter(Boolean);

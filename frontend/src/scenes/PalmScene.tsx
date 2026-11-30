@@ -20,8 +20,12 @@ type PalmValidation = {
   insideGuide: boolean;
   sizeOkay: boolean;
   openPalm: boolean;
+  /** The inner palm (not the back of the hand) faces the camera. */
+  palmFacing: boolean;
   upright: boolean;
   steady: boolean;
+  /** Detector's raw handedness label, shown in the camera chip to debug the palm-side check. */
+  handLabel?: string;
   message: string;
 };
 
@@ -55,8 +59,16 @@ type CameraInfo = {
 };
 
 const EMPTY_QUALITY: CameraQuality = { brightness: 0, sharpness: 0, lightingOkay: false, focusOkay: false, score: 0 };
-// Slightly wider than the drawn guide: it is a framing aid, not a hard border.
-const GUIDE = { left: 0.14, right: 0.86, top: 0.04, bottom: 0.97 };
+// The guide frames the INNER PALM only (wrist to knuckles plus the thumb base); fingers may
+// rise out of the top of the frame. Box is in normalised video-frame coordinates, a little
+// wider than the drawn window because the window is a framing aid, not a hard border.
+// Validation window, a little looser than the drawn box (52% x 62%, ending above the
+// readiness chips and buttons along the bottom of the camera).
+const PALM_GUIDE = { left: 0.22, right: 0.78, top: 0.16, bottom: 0.90 };
+const PALM_LANDMARKS = [0, 1, 2, 5, 9, 13, 17];
+function palmBoundsOf(points: NormalizedLandmark[]) {
+  return boundsOf(PALM_LANDMARKS.map(i => points[i]).filter(Boolean));
+}
 
 function normalizePalmLine(name: string): PalmLineId | undefined {
   const normalized = name.trim().toLowerCase().replace(/\s+/g, '_');
@@ -74,25 +86,55 @@ function boundsOf(points: NormalizedLandmark[]) {
   return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
 }
 
-function validatePalm(points: NormalizedLandmark[], previousCenter?: { x: number; y: number }): PalmValidation {
+/**
+ * Is the inner palm (not the back of the hand) facing the camera?
+ *
+ * Handedness and the knuckle winding are combined: turning the hand over flips the
+ * winding of (wrist, index MCP, pinky MCP) but not the hand's own left/right label, so
+ * the two agree for one side of the hand and disagree for the other. Which side is "palm"
+ * depends on the detector's label convention for the (un-mirrored) frame we feed it, and
+ * that was verified empirically on a real camera: my first, theory-derived assignment was
+ * exactly inverted (back of hand passed, palm blocked), so it is flipped here.
+ * With no label we do not block.
+ */
+function palmFacingCamera(points: NormalizedLandmark[], handedness?: string): boolean {
+  if (!handedness || points.length < 21) return true;
+  const w = points[0], idx = points[5], pk = points[17];
+  const cross = (idx.x - w.x) * (pk.y - w.y) - (idx.y - w.y) * (pk.x - w.x);
+  if (Math.abs(cross) < 1e-4) return true;
+  return (handedness === 'Left') !== (cross < 0);
+}
+
+function validatePalm(points: NormalizedLandmark[], previousCenter?: { x: number; y: number }, handedness?: string): PalmValidation {
   if (!points.length) {
-    return { ready: false, handDetected: false, insideGuide: false, sizeOkay: false, openPalm: false, upright: false, steady: false, message: 'No palm detected · place one open palm inside the guide' };
+    return { ready: false, handDetected: false, insideGuide: false, sizeOkay: false, openPalm: false, palmFacing: false, upright: false, steady: false, message: 'No palm detected · place one open palm inside the guide' };
   }
 
-  const b = boundsOf(points);
-  const width = b.maxX - b.minX;
-  const height = b.maxY - b.minY;
-  const area = width * height;
+  // Judge the INNER PALM, not the whole hand: with the palm held close enough to fill the
+  // window the fingertips leave the frame, which used to fail "Position" even though the
+  // palm itself was perfectly framed and sharp.
+  const b = palmBoundsOf(points);
+  const palmHeight = b.maxY - b.minY;
+  const knuckleSpan = Math.abs(points[5].x - points[17].x);
   const center = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
-  const insideGuide = b.minX > GUIDE.left && b.maxX < GUIDE.right && b.minY > GUIDE.top && b.maxY < GUIDE.bottom;
-  const sizeOkay = area > 0.09 && area < 0.56 && height > 0.4;
+  const insideGuide = b.minX > PALM_GUIDE.left && b.maxX < PALM_GUIDE.right && b.minY > PALM_GUIDE.top && b.maxY < PALM_GUIDE.bottom;
+  const tooSmall = palmHeight < 0.40 || knuckleSpan < 0.12;
+  const tooBig = palmHeight > 0.90;
+  const sizeOkay = !tooSmall && !tooBig;
 
-  // Require four fingers to look extended relative to their MCP joints. This rejects fists
-  // and most non-palm captures without pretending to identify palm creases.
+  // Fingers: a finger whose tip is out of frame is pointing up and counts as open. A
+  // visible finger must be straight (MCP->tip distance over summed bone lengths: flat hand
+  // ~0.9+, relaxed ~0.8, fist well under 0.6) and its tip farther from the wrist than its
+  // knuckle. The distance test alone passed a fist seen from the back.
   const wrist = points[0];
-  const fingerPairs: Array<[number, number]> = [[8, 5], [12, 9], [16, 13], [20, 17]];
-  const extended = fingerPairs.filter(([tip, mcp]) => distance(points[tip], wrist) > distance(points[mcp], wrist) * 1.12).length;
-  const openPalm = extended >= 3;
+  const fingerChains: Array<[number, number, number, number]> = [[5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]];
+  const openPalm = fingerChains.every(([mcp, pip, dip, tip]) => {
+    const t = points[tip];
+    if (t.y < 0.01 || t.y > 0.99 || t.x < 0.01 || t.x > 0.99) return true;
+    const bones = distance(points[mcp], points[pip]) + distance(points[pip], points[dip]) + distance(points[dip], t);
+    const straightEnough = bones > 1e-4 && distance(points[mcp], t) / bones >= 0.75;
+    return straightEnough && distance(t, wrist) > distance(points[mcp], wrist) * 1.12;
+  });
 
   // Keep the wrist-to-middle-finger axis reasonably vertical so the normalized crop is stable.
   const middleMcp = points[9];
@@ -102,17 +144,19 @@ function validatePalm(points: NormalizedLandmark[], previousCenter?: { x: number
   const upright = angleFromVertical < 40;
 
   const steady = previousCenter ? Math.hypot(center.x - previousCenter.x, center.y - previousCenter.y) < 0.055 : false;
-  const ready = insideGuide && sizeOkay && openPalm && upright && steady;
+  const palmFacing = palmFacingCamera(points, handedness);
+  const ready = insideGuide && sizeOkay && openPalm && palmFacing && upright && steady;
 
   let message = 'Palm ready ✓ · hold steady and capture';
-  if (!insideGuide) message = 'Move your palm fully inside the highlighted area';
-  else if (!sizeOkay && area <= 0.09) message = 'Move your palm closer to the camera';
-  else if (!sizeOkay) message = 'Move your palm slightly farther from the camera';
+  if (!insideGuide) message = 'Place your inner palm inside the box · fingers can be anywhere';
+  else if (tooSmall) message = 'Move your palm closer · let it fill the window';
+  else if (tooBig) message = 'Move your palm slightly farther from the camera';
+  else if (!palmFacing) message = 'Turn your hand over · show the inside of your palm to the camera, not the back of your hand';
   else if (!openPalm) message = 'Open your fingers and face your palm toward the camera';
   else if (!upright) message = 'Keep your palm upright';
   else if (!steady) message = 'Hold your palm steady for a moment';
 
-  return { ready, handDetected: true, insideGuide, sizeOkay, openPalm, upright, steady, message };
+  return { ready, handDetected: true, insideGuide, sizeOkay, openPalm, palmFacing, upright, steady, handLabel: handedness, message };
 }
 
 
@@ -333,7 +377,7 @@ function buildPalmRectification(
   // then near-lossless, and the single Lanczos pass afterwards handles the resize.
   const spanPx = Math.hypot((indexMcp.x - wrist.x) * sourceW, (indexMcp.y - wrist.y) * sourceH);
   const canonicalSpan = Math.hypot((target[1].x - target[0].x) * OUTPUT_ASPECT, target[1].y - target[0].y) || 0.72;
-  const nativeHeight = Math.round(Math.max(600, Math.min(2000, spanPx / canonicalSpan)));
+  const nativeHeight = Math.round(Math.max(600, Math.min(2500, spanPx / canonicalSpan)));
 
   return {
     transform,
@@ -868,9 +912,13 @@ function enhancePalmCanvasForDisplay(source: HTMLCanvasElement) {
       return 255;
     };
     const med = percentile(0.5);
-    if (med < 105) {
+    // Brighten any palm whose median sits below ~165 towards a light, even ~175 mid-tone
+    // (a backlit webcam palm is typically 90-125; a well-lit reference photo is ~190+),
+    // without clipping highlights. Local contrast and sharpening below bring the creases
+    // back after the lift.
+    if (med < 165) {
       const hi = Math.max(percentile(0.985), 150);
-      const gamma = Math.max(0.6, Math.min(1, Math.log(0.46) / Math.log(Math.max(0.12, med / hi))));
+      const gamma = Math.max(0.42, Math.min(1, Math.log(0.69) / Math.log(Math.max(0.12, med / hi))));
       const lut = new Uint8ClampedArray(256);
       for (let v = 0; v < 256; v++) lut[v] = 255 * Math.pow(Math.min(1, v / hi), gamma);
       for (let i = 0; i < data.length; i += 4) {
@@ -887,14 +935,14 @@ function enhancePalmCanvasForDisplay(source: HTMLCanvasElement) {
   // 2. Edge-preserving denoise: blur flat skin, keep strong edges as they were. The
   //    thresholds follow the measured noise level, because brightening a dim frame
   //    multiplies its sensor noise and a fixed threshold would let it through.
-  let soft = boxBlurChannel(boxBlurChannel(lum, w, h, 1), w, h, 1);
+  let soft = boxBlurChannel(lum, w, h, 1);
   const noiseSamples: number[] = [];
   for (let p = 0; p < n; p += 11) noiseSamples.push(Math.abs(lum[p] - soft[p]));
   noiseSamples.sort((a, b) => a - b);
   const sigma = (noiseSamples[Math.floor(noiseSamples.length / 2)] || 0) * 1.4826;
-  if (sigma > 3.2) soft = boxBlurChannel(boxBlurChannel(soft, w, h, 2), w, h, 1);
-  const edgeLow = Math.max(5, sigma * 2.6);
-  const edgeHigh = Math.max(18, sigma * 7);
+  if (sigma > 4.5) soft = boxBlurChannel(soft, w, h, 1);
+  const edgeLow = Math.max(3, sigma * 1.8);
+  const edgeHigh = Math.max(12, sigma * 5);
   const denoised = new Float32Array(n);
   for (let p = 0; p < n; p++) {
     const edge = Math.abs(lum[p] - soft[p]);
@@ -905,7 +953,7 @@ function enhancePalmCanvasForDisplay(source: HTMLCanvasElement) {
   // 3. Gentle CLAHE blended with the denoised tones.
   const equalized = claheLuma(denoised, w, h, 6, 8, 1.4);
   const base = new Float32Array(n);
-  for (let p = 0; p < n; p++) base[p] = denoised[p] * 0.7 + equalized[p] * 0.3;
+  for (let p = 0; p < n; p++) base[p] = denoised[p] * 0.8 + equalized[p] * 0.2;
 
   // 4. Crease sharpening above a noise floor. Fine radius defines the crease edge, the
   //    broad radius restores tonal separation of the crease valley from the skin.
@@ -1131,7 +1179,7 @@ function sanitizePalmLines(result: PalmResult, thumbSide?: 'left' | 'right'): Pa
       return spanX >= 0.34 && meanY >= 0.32 && meanY <= 0.62 && spanY <= 0.34;
     }
     if (line.id === 'fate_line') {
-      return spanY >= 0.28 && meanX >= 0.34 && meanX <= 0.66 && spanX <= 0.30;
+      return spanY >= 0.22 && meanX >= 0.30 && meanX <= 0.70 && spanX <= 0.36;
     }
     if (line.id === 'life_line') {
       // A true life-line candidate curves from the thumb-index valley around the thenar
@@ -1281,7 +1329,7 @@ const CV_LINE_LABELS: Record<PalmLineId, string> = {
 function palmPathsFromCv(candidates: PalmCvCandidate[]): PalmPaths | null {
   const best = new Map<PalmLineId, PalmCvCandidate>();
   for (const c of candidates) {
-    if (c.combinedScore < 0.34 || c.points.length < 4) continue;
+    if (c.combinedScore < (c.kind === 'fate_line' ? 0.28 : 0.34) || c.points.length < 4) continue;
     const current = best.get(c.kind);
     if (!current || c.combinedScore > current.combinedScore) best.set(c.kind, c);
   }
@@ -1417,6 +1465,8 @@ function CaptureDebugOverlay({ debug }: { debug: CaptureDebug }) {
   );
 }
 
+/** Reference picture shown before capture: what "inner palm inside the box" looks like. */
+/** Two small "not this" examples so people do not show the back of the hand or a fist. */
 export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: PalmSceneProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -1445,9 +1495,14 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [result, setResult] = useState<PalmResult | null>(null);
   const [capturedPalm, setCapturedPalm] = useState<string | null>(null);
+  // Unprocessed copy of the captured palm, so the user can compare with the enhanced view.
+  const [capturedOriginal, setCapturedOriginal] = useState<string | null>(null);
+  // Full uncropped camera frame at native resolution, for checking nothing was lost to the crop.
+  const [capturedFull, setCapturedFull] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'enhanced' | 'original' | 'full'>('enhanced');
   const [status, setStatus] = useState('Camera is off');
   const [detectorStatus, setDetectorStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
-  const [validation, setValidation] = useState<PalmValidation>({ ready: false, handDetected: false, insideGuide: false, sizeOkay: false, openPalm: false, upright: false, steady: false, message: 'Open the camera to begin' });
+  const [validation, setValidation] = useState<PalmValidation>({ ready: false, handDetected: false, insideGuide: false, sizeOkay: false, openPalm: false, palmFacing: false, upright: false, steady: false, message: 'Open the camera to begin' });
   const [palmPaths, setPalmPaths] = useState<PalmPaths | null>(null);
   const [cameraQuality, setCameraQuality] = useState<CameraQuality>(EMPTY_QUALITY);
   const [cameraInfo, setCameraInfo] = useState<CameraInfo | null>(null);
@@ -1462,6 +1517,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
     ['Position', validation.insideGuide],
     ['Size', validation.sizeOkay],
     ['Open palm', validation.openPalm],
+    ['Palm side', validation.palmFacing],
     ['Steady', validation.steady],
     ['Focus', cameraQuality.focusOkay],
     ['Lighting', cameraQuality.lightingOkay]
@@ -1597,9 +1653,10 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
               lastValidLandmarksRef.current = points;
               lastValidLandmarkAtRef.current = now;
             }
-            const b = points.length ? boundsOf(points) : undefined;
+            const b = points.length >= 21 ? palmBoundsOf(points) : undefined;
             const center = b ? { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 } : undefined;
-            const next = validatePalm(points, lastCenterRef.current);
+            const handedness = detection.handedness?.[0]?.[0]?.categoryName;
+            const next = validatePalm(points, lastCenterRef.current, handedness);
             if (center) lastCenterRef.current = center;
 
             if (next.ready) {
@@ -1655,6 +1712,9 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       streamRef.current = null;
       setStream(null);
       setCapturedPalm(null);
+      setCapturedOriginal(null);
+      setCapturedFull(null);
+      setViewMode('enhanced');
       setResult(null);
       setPalmPaths(null);
       setCameraQuality(EMPTY_QUALITY);
@@ -1666,7 +1726,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       lastValidLandmarkAtRef.current = 0;
       lastCenterRef.current = undefined;
       readySinceRef.current = null;
-      setValidation({ ready: false, handDetected: false, insideGuide: false, sizeOkay: false, openPalm: false, upright: false, steady: false, message: 'Opening high-quality palm camera…' });
+      setValidation({ ready: false, handDetected: false, insideGuide: false, sizeOkay: false, openPalm: false, palmFacing: false, upright: false, steady: false, message: 'Opening high-quality palm camera…' });
       setStatus('Opening high-quality palm camera…');
 
       const mobile = isLikelyMobileDevice();
@@ -1721,6 +1781,31 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
           console.warn('[Palmistry] Continuous camera controls are not supported by this browser/device', constraintError);
         }
       }
+
+      // More real pixels across the palm = more crease detail. Ask the (cloned) palm track
+      // for 4K (3840x2160) and step down to the largest size this camera really supports
+      // (2560x1440, then whatever it reports as its maximum). A camera that tops out at
+      // 1080p simply keeps 1080p. The clone is stopped right after capture and Agora scales
+      // the shared source to its own encoder profile for the call.
+      const maxW = Number(capabilities.width?.max || 0);
+      const maxH = Number(capabilities.height?.max || 0);
+      const startW = Number((track.getSettings?.() ?? settings).width || 0);
+      if (maxW > startW && maxH) {
+        const ladder = Array.from(new Set([3840, 2560, maxW].filter(w => w > startW && w <= maxW))).sort((x, y) => y - x);
+        for (const wantW of ladder) {
+          try {
+            await track.applyConstraints({
+              width: { ideal: wantW },
+              height: { ideal: Math.min(maxH, Math.round(wantW * 9 / 16)) },
+              frameRate: { ideal: 30 }
+            });
+            if (Number(track.getSettings?.().width || 0) >= Math.min(wantW, maxW) * 0.9) break;
+          } catch (resolutionError) {
+            console.warn(`[Palmistry] ${wantW}px palm-camera resolution unavailable; trying a lower one`, resolutionError);
+          }
+        }
+      }
+      console.log('[Palmistry] Camera capabilities', { maxW, maxH, focusMode: capabilities.focusMode, settings: track.getSettings?.() });
 
       const updated = track.getSettings?.() ?? settings;
       const facing = String(updated.facingMode || (mobile ? 'environment' : 'user'));
@@ -1794,17 +1879,32 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       // the sharpest, best-exposed frame. This is especially helpful for laptop webcams
       // that are still settling autofocus while the palm is close to the lens.
       const candidates: Array<{ canvas: HTMLCanvasElement; quality: CameraQuality }> = [];
-      for (let i = 0; i < 5; i++) {
-        if (i) await sleep(85);
+      for (let i = 0; i < 8; i++) {
+        if (i) await sleep(70);
         const frame = rectification
           ? drawRectifiedPalm(video, rectification, rectification.nativeWidth, rectification.nativeHeight)
           : drawCropNative(video, frozenCrop, mirror);
         const quality = measureCanvasQuality(frame);
         candidates.push({ canvas: frame, quality });
-        setStatus(`Capturing best frame… ${i + 1}/5`);
+        setStatus(`Capturing best frame… ${i + 1}/8`);
       }
       candidates.sort((a, b) => b.quality.score - a.quality.score);
       const best = candidates[0];
+      // Keep the complete, uncropped camera frame too (native resolution, mirrored like the
+      // preview) so the crop can be checked against the whole picture.
+      try {
+        const full = document.createElement('canvas');
+        full.width = video.videoWidth || sourceW;
+        full.height = video.videoHeight || sourceH;
+        const fullCtx = full.getContext('2d');
+        if (fullCtx) {
+          if (mirror) { fullCtx.translate(full.width, 0); fullCtx.scale(-1, 1); }
+          fullCtx.drawImage(video, 0, 0, full.width, full.height);
+          setCapturedFull(full.toDataURL('image/jpeg', 0.92));
+        }
+      } catch (fullFrameError) {
+        console.warn('[Palmistry] Could not keep the full frame', fullFrameError);
+      }
       if (!best) throw new Error('No camera frame was available.');
 
       // The live gate (sharpness 5.0) already passed; only refuse here for clearly bad frames.
@@ -1827,7 +1927,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       const agoraCapture = await capturePalmFromAgoraTrack(activeTrack, capturePoints, manualFallback, mirror);
       // Median of up to five frames removes most webcam sensor noise. Frames far below the
       // best one (a focus hunt or motion blur) would only drag the median down, so skip them.
-      const usable = candidates.filter(c => c.quality.score >= best.quality.score * 0.82).slice(0, 5);
+      const usable = candidates.filter(c => c.quality.score >= best.quality.score * 0.88).slice(0, 5);
       const fused = fusePalmCanvases((usable.length >= 3 ? usable : candidates.slice(0, 3)).map(c => c.canvas));
       const nativeSource = fused || best.canvas;
 
@@ -1864,7 +1964,18 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       // user sees is enhanced. This keeps vision analysis working from true pixel data
       // while compensating, for display purposes, for the softness inherent in a
       // cropped-and-upscaled capture.
-      setCapturedPalm(enhancePalmCanvasForDisplay(canvas));
+      // Display uses the native crop resolution (clamped to 1200-2000 wide) instead of the
+      // fixed 1200x1500 analysis size, so a high-resolution capture is not shrunk and a
+      // small one is not stretched more than necessary. Overlay coordinates are normalised,
+      // so they line up at any size. The analysis payloads above are unchanged.
+      // Never stretch beyond the camera's real pixels: the browser scales the crop to fit
+      // the panel, which is smoother than a canvas upscale and keeps creases crisp.
+      const displaySource = nativeSource.width <= 2000
+        ? nativeSource
+        : resampleLanczos(nativeSource, 2000, Math.round(2000 / OUTPUT_ASPECT));
+      setCapturedOriginal(displaySource.toDataURL('image/jpeg', 0.95));
+      setViewMode('enhanced');
+      setCapturedPalm(enhancePalmCanvasForDisplay(displaySource));
       setCameraQuality(best.quality);
       cameraQualityRef.current = best.quality;
       const sourceSettings = agoraCapture?.settings as MediaTrackSettings | undefined;
@@ -1878,6 +1989,17 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       setStream(null);
 
       const data = await analyzePalm(palmDataUrl, enhancedPalmDataUrl, creaseCandidateImageDataUrl, cvCandidates, thumbSide);
+      if (data.palmSide === 'back') {
+        // The vision model saw nails/knuckles, not a palm. Do not map lines or brief the
+        // agent on it; send the user back to retake with the inside of the hand showing.
+        setCapturedPalm(null);
+        setCapturedOriginal(null);
+        setCapturedFull(null);
+        setResult(null);
+        setPalmPaths(null);
+        setStatus('That looks like the back of your hand · turn your hand over, show the inside of your palm, and retake');
+        return;
+      }
       // Precision-first: never draw a synthetic major crease when the photo does not
       // support it. Weak approximate candidates are rejected instead of being replaced
       // by anatomical templates that can look convincing but do not follow the user's
@@ -1930,12 +2052,12 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       <div className="scene-copy">
         <div className="eyebrow">CHAPTER 04 · YOUR COSMIC IMPRINT</div>
         <h2>The sky is one map. Your palm is another.</h2>
-        <p>Hold one open palm inside the guided window. When everything is ready it captures automatically after a 3-second countdown.</p>
+        <p>Hold one open palm inside the guided box, close enough that the palm fills it, facing the light with no bright window behind you. When everything is ready it captures automatically after a 3-second countdown.</p>
       </div>
       <div className="palm-layout">
         <div className={`camera-stage glass-panel ${capturedPalm ? 'captured' : ''} ${stream ? 'validating' : ''} ${validation.ready ? 'palm-ready' : ''}`}>
           {!capturedPalm && <video ref={videoRef} className={mirrorCameraRef.current ? '' : 'camera-native'} autoPlay playsInline muted />}
-          {capturedPalm && <img className="captured-palm" src={capturedPalm} alt="Normalized captured palm" />}
+          {capturedPalm && <img className={`captured-palm ${viewMode === 'full' ? 'full-frame' : ''}`} src={viewMode === 'full' && capturedFull ? capturedFull : viewMode === 'original' && capturedOriginal ? capturedOriginal : capturedPalm} alt="Captured palm" />}
           {analyzing && (
             <div className="palm-analyzing" role="status" aria-live="polite">
               <div className="palm-scan-line" aria-hidden="true" />
@@ -1957,7 +2079,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
                 {cameraInfo && <small>{cameraInfo.width || 'Auto'}×{cameraInfo.height || 'Auto'}{cameraInfo.continuousFocus ? ' · AF' : ''}</small>}
               </div>
               <div className={`hand-guide ${validation.ready && cameraReady ? 'ready' : ''}`}>
-                <div className="palm-guide-copy"><strong>{countdown !== null ? `Capturing in ${countdown}…` : validation.ready && cameraReady ? 'Palm ready ✓' : validation.ready ? 'Hold for focus…' : 'Place palm here'}</strong><span>{countdown !== null ? 'Hold still · move your hand to cancel' : 'Fingers open · palm upright'}</span></div>
+                <div className="palm-guide-copy"><strong>{countdown !== null ? `Capturing in ${countdown}…` : validation.ready && cameraReady ? 'Palm ready ✓' : validation.ready ? 'Hold for focus…' : 'Place palm here'}</strong><span>{countdown !== null ? 'Hold still · move your hand to cancel' : 'Inner palm in the window · fingers open'}</span></div>
               </div>
               {countdown !== null && <div className="palm-countdown" key={countdown} aria-live="assertive"><span>{countdown}</span></div>}
               <div className="palm-readiness" aria-live="polite">
@@ -1966,7 +2088,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
             </>
           )}
 
-          {capturedPalm && palmPaths && (
+          {capturedPalm && palmPaths && viewMode !== 'full' && (
             <svg className="palm-line-overlay" viewBox="0 0 100 125" preserveAspectRatio="xMidYMid slice" aria-label="Vision-assisted palm crease guides">
               {(Object.entries(palmPaths) as Array<[PalmLineId, PalmPaths[PalmLineId]]>).map(([id, meta]) => (
                 <g key={id} className={`palm-trace ${id} ${meta.status} ${focusLine === id ? 'active' : focusLine ? 'dimmed' : ''}`}>
@@ -1979,7 +2101,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
             </svg>
           )}
 
-          {capturedPalm && showDebug && captureDebug && <CaptureDebugOverlay debug={captureDebug} />}
+          {capturedPalm && viewMode !== 'full' && showDebug && captureDebug && <CaptureDebugOverlay debug={captureDebug} />}
 
           {capturedPalm && palmPaths && (
             <div className="palm-trace-legend" aria-label="Palm trace confidence legend">
@@ -2004,9 +2126,10 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
           <div className={`camera-status ${captureEnabled ? 'ready' : ''}`}>{analyzing ? <span className="palm-spinner small" aria-hidden="true" /> : <span className="live-dot" />} {status}</div>
           <div className="camera-actions">
             <button className="ghost-btn" onClick={startCamera}>{capturedPalm ? 'Retake Palm' : 'Open Palm Camera'}</button>
+            {capturedPalm && capturedOriginal && <button className="ghost-btn" onClick={() => setViewMode(v => v === 'enhanced' ? 'original' : v === 'original' ? (capturedFull ? 'full' : 'enhanced') : 'enhanced')}>{viewMode === 'enhanced' ? 'Show original' : viewMode === 'original' ? (capturedFull ? 'Show full frame' : 'Show enhanced') : 'Show enhanced'}</button>}
             {!capturedPalm && <button className="primary-btn" onClick={capture} disabled={!captureEnabled}>{isBurstCapturing ? 'Selecting Best Frame…' : 'Capture Palm'}</button>}
           </div>
-          {stream && cameraInfo && <div className="camera-device-chip" title={cameraInfo.label}>{cameraInfo.label.startsWith('Agora camera') ? 'Agora camera' : cameraInfo.facingMode === 'environment' ? 'Rear camera' : 'Front camera'} · {cameraInfo.width || 'auto'}×{cameraInfo.height || 'auto'}{detectorSource ? ` · detector: ${detectorSource}` : ''}</div>}
+          {stream && cameraInfo && <div className="camera-device-chip" title={cameraInfo.label}>{cameraInfo.label.startsWith('Agora camera') ? 'Agora camera' : cameraInfo.facingMode === 'environment' ? 'Rear camera' : 'Front camera'} · {cameraInfo.width || 'auto'}×{cameraInfo.height || 'auto'}{detectorSource ? ` · detector: ${detectorSource}` : ''}{validation.handLabel ? ` · MP ${validation.handLabel} · ${validation.palmFacing ? 'palm' : 'back'}` : ''}</div>}
           <canvas ref={canvasRef} hidden />
         </div>
         <div className="palm-result glass-panel">
@@ -2028,9 +2151,11 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
               const badge = line.status === 'detected' ? `${line.visibility} · ${Math.round(line.confidence * 100)}%`
                 : line.status === 'approximate' ? `approximate · ${Math.round(line.confidence * 100)}%`
                 : line.status === 'estimated' ? 'estimated position'
+                : id === 'fate_line' ? 'optional'
                 : 'not clear';
               const body = line.status === 'detected' || line.status === 'approximate' ? line.traditionalReading
                 : line.status === 'estimated' ? `Not traced in the photo. This guide is positioned from your hand's landmark geometry, so treat it as indicative only. ${line.traditionalReading}`
+                : id === 'fate_line' ? 'Optional line: not every palm has a visible fate line, and that is completely normal. It is shown only when a clear crease is found, so there is no need to retake the photo for it.'
                 : 'This crease was not clear enough in the captured image to draw a reliable guide. Try a brighter, sharper retake.';
               // `line-<id>` carries the same accent colour the overlay trace uses, so a
               // card can be matched to its line on the palm at a glance.
@@ -2041,7 +2166,11 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
             <div className="disclaimer">Traditional palmistry-style demo only. MediaPipe is used for capture validation/cropping when available. After capture, a vision model traces visually discernible major creases and returns normalized coordinates used to draw the guides. Clear traces are drawn solid; moderate-confidence traces are drawn as approximate dashed guides. Where no crease could be traced, a dotted <em>estimated</em> guide is placed from hand-landmark geometry — that guide reflects typical palm anatomy, not a crease observed in your photograph. These are approximate visual annotations, not medical, biometric or scientific measurements.</div>
           </> : analyzing
             ? <div className="empty-result analyzing-result"><span className="palm-spinner" aria-hidden="true" />Analyzing your palm… the line readings will appear here.</div>
-            : <div className="empty-result">Capture a validated palm to populate the synchronized interpretation panel.</div>}
+            : <div className="empty-result palm-sample">
+              <img className="palm-guide-img" src="/palm-guide.webp" alt="How to show your palm: inner palm flat and open inside the box with fingers above it; avoid the back of the hand and a closed fist. Heart, Head, Life and optional Fate lines are marked." width={1199} height={1312} />
+              <p className="palm-sample-caption"><strong>Fill the box with your inner palm.</strong> Fingers can be anywhere. Face the light, hold it close so the palm fills the box, and keep the palm flat and open.</p>
+              <p className="palm-sample-hint">Capture a validated palm to populate the synchronized interpretation panel.</p>
+            </div>}
         </div>
       </div>
       <button className="primary-btn scene-next" onClick={onNext}>Open the Cosmic Thread →</button>
