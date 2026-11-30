@@ -62,7 +62,7 @@ const EMPTY_QUALITY: CameraQuality = { brightness: 0, sharpness: 0, lightingOkay
 // The guide frames the INNER PALM only (wrist to knuckles plus the thumb base); fingers may
 // rise out of the top of the frame. Box is in normalised video-frame coordinates, a little
 // wider than the drawn window because the window is a framing aid, not a hard border.
-const PALM_GUIDE = { left: 0.24, right: 0.76, top: 0.22, bottom: 0.98 };
+const PALM_GUIDE = { left: 0.24, right: 0.76, top: 0.08, bottom: 0.84 };
 const PALM_LANDMARKS = [0, 1, 2, 5, 9, 13, 17];
 function palmBoundsOf(points: NormalizedLandmark[]) {
   return boundsOf(PALM_LANDMARKS.map(i => points[i]).filter(Boolean));
@@ -1175,7 +1175,7 @@ function sanitizePalmLines(result: PalmResult, thumbSide?: 'left' | 'right'): Pa
       return spanX >= 0.34 && meanY >= 0.32 && meanY <= 0.62 && spanY <= 0.34;
     }
     if (line.id === 'fate_line') {
-      return spanY >= 0.28 && meanX >= 0.34 && meanX <= 0.66 && spanX <= 0.30;
+      return spanY >= 0.22 && meanX >= 0.30 && meanX <= 0.70 && spanX <= 0.36;
     }
     if (line.id === 'life_line') {
       // A true life-line candidate curves from the thumb-index valley around the thenar
@@ -1325,7 +1325,7 @@ const CV_LINE_LABELS: Record<PalmLineId, string> = {
 function palmPathsFromCv(candidates: PalmCvCandidate[]): PalmPaths | null {
   const best = new Map<PalmLineId, PalmCvCandidate>();
   for (const c of candidates) {
-    if (c.combinedScore < 0.34 || c.points.length < 4) continue;
+    if (c.combinedScore < (c.kind === 'fate_line' ? 0.28 : 0.34) || c.points.length < 4) continue;
     const current = best.get(c.kind);
     if (!current || c.combinedScore > current.combinedScore) best.set(c.kind, c);
   }
@@ -1457,6 +1457,27 @@ function CaptureDebugOverlay({ debug }: { debug: CaptureDebug }) {
           <text className="debug-anchor-label" x={p.x * 100 + 2.5} y={p.y * 125 + 1}>{label}</text>
         </g>
       ))}
+    </svg>
+  );
+}
+
+/** Reference picture shown before capture: what "inner palm inside the box" looks like. */
+function PalmSampleGuide() {
+  return (
+    <svg className="palm-sample-art" viewBox="0 0 220 260" role="img" aria-label="Example: inner palm inside the guide box, fingers rising above it">
+      <rect x="0" y="0" width="220" height="260" rx="18" fill="rgba(120,160,230,.10)" />
+      {/* fingers rising out of the top of the frame */}
+      {[66, 89, 112, 135].map((x, i) => <rect key={x} x={x} y={i === 0 || i === 3 ? 14 : 4} width="20" height={i === 0 || i === 3 ? 96 : 106} rx="10" fill="#c99a76" />)}
+      {/* wrist and palm */}
+      <rect x="90" y="206" width="48" height="54" rx="8" fill="#c99a76" />
+      <path d="M60 104 H160 Q170 104 170 116 V182 Q170 214 134 220 H92 Q56 214 56 182 V118 Q56 104 60 104 Z" fill="#d7a984" />
+      <path d="M60 150 Q30 132 38 116 Q52 108 66 134 Z" fill="#d7a984" />
+      {/* the three main creases */}
+      <path d="M70 124 Q110 112 156 130" fill="none" stroke="#ff8a7a" strokeWidth="2.4" strokeLinecap="round" strokeDasharray="5 4" />
+      <path d="M68 144 Q106 136 152 152" fill="none" stroke="#7aa2ff" strokeWidth="2.4" strokeLinecap="round" strokeDasharray="5 4" />
+      <path d="M76 122 Q60 166 92 206" fill="none" stroke="#7ae2a0" strokeWidth="2.4" strokeLinecap="round" strokeDasharray="5 4" />
+      {/* the guide box: only the palm needs to sit inside */}
+      <rect x="40" y="100" width="140" height="124" rx="30" fill="none" stroke="#e2c985" strokeWidth="2" strokeDasharray="6 5" />
     </svg>
   );
 }
@@ -2157,7 +2178,11 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
             <div className="disclaimer">Traditional palmistry-style demo only. MediaPipe is used for capture validation/cropping when available. After capture, a vision model traces visually discernible major creases and returns normalized coordinates used to draw the guides. Clear traces are drawn solid; moderate-confidence traces are drawn as approximate dashed guides. Where no crease could be traced, a dotted <em>estimated</em> guide is placed from hand-landmark geometry — that guide reflects typical palm anatomy, not a crease observed in your photograph. These are approximate visual annotations, not medical, biometric or scientific measurements.</div>
           </> : analyzing
             ? <div className="empty-result analyzing-result"><span className="palm-spinner" aria-hidden="true" />Analyzing your palm… the line readings will appear here.</div>
-            : <div className="empty-result">Capture a validated palm to populate the synchronized interpretation panel.</div>}
+            : <div className="empty-result palm-sample">
+              <PalmSampleGuide />
+              <p className="palm-sample-caption"><strong>Show only your inner palm inside the box.</strong> Fingers can rise above it. Face the light, hold about an arm's length away, and keep the palm flat and open.</p>
+              <p className="palm-sample-hint">Capture a validated palm to populate the synchronized interpretation panel.</p>
+            </div>}
         </div>
       </div>
       <button className="primary-btn scene-next" onClick={onNext}>Open the Cosmic Thread →</button>

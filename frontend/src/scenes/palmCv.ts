@@ -167,10 +167,14 @@ function verticalPath(field: ResponseField, xMinN: number, xMaxN: number, id: st
   const xsN = points.map(p => p[0]);
   const meanX = xsN.reduce((a, b) => a + b, 0) / xsN.length;
   const xSwing = Math.max(...xsN) - Math.min(...xsN);
-  const cvScore = clamp01((responseSum / rows - 0.10) / 0.52);
+  // The fate line is the faintest major crease (and absent on many palms), so it is scored
+  // on a gentler scale than the others; it still has to find a real ridge to appear at all.
+  const cvScore = kind === 'fate_line'
+    ? clamp01((responseSum / rows - 0.07) / 0.40)
+    : clamp01((responseSum / rows - 0.10) / 0.52);
   let anatomicalScore: number;
   if (kind === 'fate_line') {
-    anatomicalScore = clamp01(1 - Math.abs(meanX - 0.5) / 0.28) * clamp01(1 - xSwing / 0.34);
+    anatomicalScore = clamp01(1 - Math.abs(meanX - 0.5) / 0.34) * clamp01(1 - xSwing / 0.40);
   } else {
     const sideCenter = side === 'left' ? 0.27 : 0.73;
     // Life-line candidates should live on the thumb side and have some curvature rather
@@ -236,14 +240,14 @@ export function extractPalmCvCandidates(source: HTMLCanvasElement, options?: Pal
     ? [
       horizontalPath(field, 0.22, 0.40, 'heart-cv-1', 'heart_line'),
       horizontalPath(field, 0.36, 0.56, 'head-cv-1', 'head_line'),
-      verticalPath(field, 0.38, 0.66, 'fate-cv-1', 'fate_line'),
+      verticalPath(field, 0.32, 0.70, 'fate-cv-1', 'fate_line'),
       verticalPath(field, lifeMinX, lifeMaxX, 'life-cv-1', 'life_line', lifeSide),
       verticalPath(field, lifeAltMinX, lifeAltMaxX, 'life-cv-2', 'life_line', lifeSide)
     ]
     : [
       horizontalPath(field, 0.16, 0.42, 'heart-cv-1', 'heart_line'),
       horizontalPath(field, 0.34, 0.62, 'head-cv-1', 'head_line'),
-      verticalPath(field, 0.34, 0.66, 'fate-cv-1', 'fate_line'),
+      verticalPath(field, 0.30, 0.70, 'fate-cv-1', 'fate_line'),
       verticalPath(field, 0.08, 0.48, 'life-left-cv-1', 'life_line', 'left'),
       verticalPath(field, 0.52, 0.92, 'life-right-cv-1', 'life_line', 'right')
     ];
