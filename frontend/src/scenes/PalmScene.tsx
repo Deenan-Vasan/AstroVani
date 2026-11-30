@@ -1445,6 +1445,9 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [result, setResult] = useState<PalmResult | null>(null);
   const [capturedPalm, setCapturedPalm] = useState<string | null>(null);
+  // Unprocessed copy of the captured palm, so the user can compare with the enhanced view.
+  const [capturedOriginal, setCapturedOriginal] = useState<string | null>(null);
+  const [showOriginal, setShowOriginal] = useState(false);
   const [status, setStatus] = useState('Camera is off');
   const [detectorStatus, setDetectorStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [validation, setValidation] = useState<PalmValidation>({ ready: false, handDetected: false, insideGuide: false, sizeOkay: false, openPalm: false, upright: false, steady: false, message: 'Open the camera to begin' });
@@ -1655,6 +1658,8 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       streamRef.current = null;
       setStream(null);
       setCapturedPalm(null);
+      setCapturedOriginal(null);
+      setShowOriginal(false);
       setResult(null);
       setPalmPaths(null);
       setCameraQuality(EMPTY_QUALITY);
@@ -1721,6 +1726,28 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
           console.warn('[Palmistry] Continuous camera controls are not supported by this browser/device', constraintError);
         }
       }
+
+      // More real pixels across the palm = more crease detail. Ask the (cloned) palm track
+      // for up to 2560x1440 (1920 wide on phones) when the camera supports it, keeping the
+      // 16:9 shape so landmark/crop maths is unchanged. Cameras that top out at 1080p simply
+      // ignore this. The call stream is untouched in effect: Agora scales to its own
+      // encoder profile, and the clone is stopped right after capture.
+      const maxW = Number(capabilities.width?.max || 0);
+      const maxH = Number(capabilities.height?.max || 0);
+      const currentW = Number((track.getSettings?.() ?? settings).width || 0);
+      const wantW = Math.min(maxW, mobile ? 1920 : 2560);
+      if (wantW > currentW && maxH) {
+        try {
+          await track.applyConstraints({
+            width: { ideal: wantW },
+            height: { ideal: Math.min(maxH, Math.round(wantW * 9 / 16)) },
+            frameRate: { ideal: 30 }
+          });
+        } catch (resolutionError) {
+          console.warn('[Palmistry] Higher palm-camera resolution unavailable; keeping the current resolution', resolutionError);
+        }
+      }
+      console.log('[Palmistry] Camera capabilities', { maxW, maxH, focusMode: capabilities.focusMode, settings: track.getSettings?.() });
 
       const updated = track.getSettings?.() ?? settings;
       const facing = String(updated.facingMode || (mobile ? 'environment' : 'user'));
@@ -1794,14 +1821,14 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       // the sharpest, best-exposed frame. This is especially helpful for laptop webcams
       // that are still settling autofocus while the palm is close to the lens.
       const candidates: Array<{ canvas: HTMLCanvasElement; quality: CameraQuality }> = [];
-      for (let i = 0; i < 5; i++) {
-        if (i) await sleep(85);
+      for (let i = 0; i < 8; i++) {
+        if (i) await sleep(70);
         const frame = rectification
           ? drawRectifiedPalm(video, rectification, rectification.nativeWidth, rectification.nativeHeight)
           : drawCropNative(video, frozenCrop, mirror);
         const quality = measureCanvasQuality(frame);
         candidates.push({ canvas: frame, quality });
-        setStatus(`Capturing best frame… ${i + 1}/5`);
+        setStatus(`Capturing best frame… ${i + 1}/8`);
       }
       candidates.sort((a, b) => b.quality.score - a.quality.score);
       const best = candidates[0];
@@ -1827,7 +1854,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       const agoraCapture = await capturePalmFromAgoraTrack(activeTrack, capturePoints, manualFallback, mirror);
       // Median of up to five frames removes most webcam sensor noise. Frames far below the
       // best one (a focus hunt or motion blur) would only drag the median down, so skip them.
-      const usable = candidates.filter(c => c.quality.score >= best.quality.score * 0.82).slice(0, 5);
+      const usable = candidates.filter(c => c.quality.score >= best.quality.score * 0.88).slice(0, 5);
       const fused = fusePalmCanvases((usable.length >= 3 ? usable : candidates.slice(0, 3)).map(c => c.canvas));
       const nativeSource = fused || best.canvas;
 
@@ -1864,7 +1891,17 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       // user sees is enhanced. This keeps vision analysis working from true pixel data
       // while compensating, for display purposes, for the softness inherent in a
       // cropped-and-upscaled capture.
-      setCapturedPalm(enhancePalmCanvasForDisplay(canvas));
+      // Display uses the native crop resolution (clamped to 1200-1600 wide) instead of the
+      // fixed 1200x1500 analysis size, so a high-resolution capture is not shrunk and a
+      // small one is not stretched more than necessary. Overlay coordinates are normalised,
+      // so they line up at any size. The analysis payloads above are unchanged.
+      const displayW = Math.max(1200, Math.min(1600, nativeSource.width));
+      const displaySource = displayW === OUTPUT_WIDTH
+        ? analysisSource
+        : (nativeSource.width === displayW ? nativeSource : resampleLanczos(nativeSource, displayW, Math.round(displayW / OUTPUT_ASPECT)));
+      setCapturedOriginal(displaySource.toDataURL('image/jpeg', 0.95));
+      setShowOriginal(false);
+      setCapturedPalm(enhancePalmCanvasForDisplay(displaySource));
       setCameraQuality(best.quality);
       cameraQualityRef.current = best.quality;
       const sourceSettings = agoraCapture?.settings as MediaTrackSettings | undefined;
@@ -1930,12 +1967,12 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       <div className="scene-copy">
         <div className="eyebrow">CHAPTER 04 · YOUR COSMIC IMPRINT</div>
         <h2>The sky is one map. Your palm is another.</h2>
-        <p>Hold one open palm inside the guided window. When everything is ready it captures automatically after a 3-second countdown.</p>
+        <p>Hold one open palm inside the guided window, about an arm's length from the camera, facing the light with no bright window behind you. When everything is ready it captures automatically after a 3-second countdown.</p>
       </div>
       <div className="palm-layout">
         <div className={`camera-stage glass-panel ${capturedPalm ? 'captured' : ''} ${stream ? 'validating' : ''} ${validation.ready ? 'palm-ready' : ''}`}>
           {!capturedPalm && <video ref={videoRef} className={mirrorCameraRef.current ? '' : 'camera-native'} autoPlay playsInline muted />}
-          {capturedPalm && <img className="captured-palm" src={capturedPalm} alt="Normalized captured palm" />}
+          {capturedPalm && <img className="captured-palm" src={showOriginal && capturedOriginal ? capturedOriginal : capturedPalm} alt="Normalized captured palm" />}
           {analyzing && (
             <div className="palm-analyzing" role="status" aria-live="polite">
               <div className="palm-scan-line" aria-hidden="true" />
@@ -2004,6 +2041,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
           <div className={`camera-status ${captureEnabled ? 'ready' : ''}`}>{analyzing ? <span className="palm-spinner small" aria-hidden="true" /> : <span className="live-dot" />} {status}</div>
           <div className="camera-actions">
             <button className="ghost-btn" onClick={startCamera}>{capturedPalm ? 'Retake Palm' : 'Open Palm Camera'}</button>
+            {capturedPalm && capturedOriginal && <button className="ghost-btn" onClick={() => setShowOriginal(v => !v)}>{showOriginal ? 'Show enhanced' : 'Show original'}</button>}
             {!capturedPalm && <button className="primary-btn" onClick={capture} disabled={!captureEnabled}>{isBurstCapturing ? 'Selecting Best Frame…' : 'Capture Palm'}</button>}
           </div>
           {stream && cameraInfo && <div className="camera-device-chip" title={cameraInfo.label}>{cameraInfo.label.startsWith('Agora camera') ? 'Agora camera' : cameraInfo.facingMode === 'environment' ? 'Rear camera' : 'Front camera'} · {cameraInfo.width || 'auto'}×{cameraInfo.height || 'auto'}{detectorSource ? ` · detector: ${detectorSource}` : ''}</div>}
