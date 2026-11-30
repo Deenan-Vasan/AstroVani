@@ -62,7 +62,8 @@ const EMPTY_QUALITY: CameraQuality = { brightness: 0, sharpness: 0, lightingOkay
 // The guide frames the INNER PALM only (wrist to knuckles plus the thumb base); fingers may
 // rise out of the top of the frame. Box is in normalised video-frame coordinates, a little
 // wider than the drawn window because the window is a framing aid, not a hard border.
-const PALM_GUIDE = { left: 0.20, right: 0.80, top: 0.08, bottom: 0.90 };
+// Validation window, a little looser than the drawn box (52% x 62%, low in the frame).
+const PALM_GUIDE = { left: 0.22, right: 0.78, top: 0.30, bottom: 0.97 };
 const PALM_LANDMARKS = [0, 1, 2, 5, 9, 13, 17];
 function palmBoundsOf(points: NormalizedLandmark[]) {
   return boundsOf(PALM_LANDMARKS.map(i => points[i]).filter(Boolean));
@@ -146,7 +147,7 @@ function validatePalm(points: NormalizedLandmark[], previousCenter?: { x: number
   const ready = insideGuide && sizeOkay && openPalm && palmFacing && upright && steady;
 
   let message = 'Palm ready ✓ · hold steady and capture';
-  if (!insideGuide) message = 'Place your inner palm inside the window · fingers may go above it';
+  if (!insideGuide) message = 'Place your inner palm inside the box · fingers can be anywhere';
   else if (tooSmall) message = 'Move your palm closer · let it fill the window';
   else if (tooBig) message = 'Move your palm slightly farther from the camera';
   else if (!palmFacing) message = 'Turn your hand over · show the inside of your palm to the camera, not the back of your hand';
@@ -2050,7 +2051,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
       <div className="scene-copy">
         <div className="eyebrow">CHAPTER 04 · YOUR COSMIC IMPRINT</div>
         <h2>The sky is one map. Your palm is another.</h2>
-        <p>Hold one open palm inside the guided window, close enough that the palm fills the window, facing the light with no bright window behind you. When everything is ready it captures automatically after a 3-second countdown.</p>
+        <p>Hold one open palm inside the guided box, close enough that the palm fills it, facing the light with no bright window behind you. When everything is ready it captures automatically after a 3-second countdown.</p>
       </div>
       <div className="palm-layout">
         <div className={`camera-stage glass-panel ${capturedPalm ? 'captured' : ''} ${stream ? 'validating' : ''} ${validation.ready ? 'palm-ready' : ''}`}>
@@ -2166,7 +2167,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
             ? <div className="empty-result analyzing-result"><span className="palm-spinner" aria-hidden="true" />Analyzing your palm… the line readings will appear here.</div>
             : <div className="empty-result palm-sample">
               <img className="palm-guide-img" src="/palm-guide.webp" alt="How to show your palm: inner palm flat and open inside the box with fingers above it; avoid the back of the hand and a closed fist. Heart, Head, Life and optional Fate lines are marked." width={1199} height={1312} />
-              <p className="palm-sample-caption"><strong>Show only your inner palm inside the box.</strong> Fingers can rise above it. Face the light, hold it close so the palm fills the box, and keep the palm flat and open.</p>
+              <p className="palm-sample-caption"><strong>Fill the box with your inner palm.</strong> Fingers can be anywhere. Face the light, hold it close so the palm fills the box, and keep the palm flat and open.</p>
               <p className="palm-sample-hint">Capture a validated palm to populate the synchronized interpretation panel.</p>
             </div>}
         </div>
