@@ -867,19 +867,10 @@ html, body, #root { height: 100%; overflow: hidden; }
 
 /* Reference picture in the empty readings panel. */
 .palm-sample { display: grid; gap: 12px; place-items: center; align-content: center; text-align: center; padding: 8px 6px; }
-.palm-sample-art { width: min(300px, 92%); height: auto; filter: drop-shadow(0 8px 24px rgba(0,0,0,.35)); }
+.palm-guide-img { width: 100%; max-width: 520px; max-height: calc(100vh - 330px); object-fit: contain; height: auto; border-radius: 16px; }
 .palm-sample-caption { margin: 0; color: #cdbfe0; font-size: 13px; line-height: 1.5; max-width: 34ch; }
 .palm-sample-caption strong { color: #f1e3b8; }
 .palm-sample-hint { margin: 0; color: #655b71; font-size: 12px; }
 
-.palm-avoid { display: flex; gap: 14px; justify-content: center; }
-.palm-avoid figure { margin: 0; display: grid; gap: 4px; justify-items: center; }
-.palm-avoid svg { width: 64px; height: 64px; }
-.palm-avoid figcaption { color: #9a8fa8; font-size: 11px; }
 .line-card.status-not_clear.line-fate_line span { color: #c9b27a; }
 .line-card.status-not_clear.line-fate_line strong { color: #c9b27a; }
-
-/* The reference picture lives in the camera area until the camera opens. */
-.camera-stage .palm-placeholder { font-size: inherit; gap: 10px; padding-bottom: 84px; }
-.camera-stage .palm-placeholder .palm-sample-art { width: auto; height: clamp(240px, calc(100vh - 480px), 400px); }
-.camera-stage .palm-placeholder span { color: #8d819a; font-size: 14px; }

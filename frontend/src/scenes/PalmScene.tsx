@@ -1464,89 +1464,7 @@ function CaptureDebugOverlay({ debug }: { debug: CaptureDebug }) {
 }
 
 /** Reference picture shown before capture: what "inner palm inside the box" looks like. */
-function PalmSampleGuide() {
-  const fingers: Array<{ x: number; w: number; top: number; tilt: number }> = [
-    { x: 96, w: 25, top: -6, tilt: -4 },   // index
-    { x: 124, w: 26, top: -20, tilt: -1 }, // middle
-    { x: 153, w: 25, top: -8, tilt: 2 },   // ring
-    { x: 181, w: 22, top: 12, tilt: 6 }    // little
-  ];
-  return (
-    <svg className="palm-sample-art" viewBox="0 0 300 330" role="img" aria-label="Example: inner palm inside the guide box with the fingers rising above it; the heart, head and life lines are marked and the fate line is optional">
-      <defs>
-        <linearGradient id="ps-bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#2a3a57" /><stop offset="1" stopColor="#1a2234" /></linearGradient>
-        <linearGradient id="ps-skin" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#e3b992" /><stop offset="1" stopColor="#c99872" /></linearGradient>
-        <linearGradient id="ps-finger" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stopColor="#d2a47d" /><stop offset=".5" stopColor="#e0b48c" /><stop offset="1" stopColor="#c99872" /></linearGradient>
-        <radialGradient id="ps-mound" cx=".35" cy=".4" r=".7"><stop offset="0" stopColor="#d9ac85" /><stop offset="1" stopColor="#c79670" stopOpacity="0" /></radialGradient>
-        <clipPath id="ps-frame"><rect x="0" y="0" width="300" height="330" rx="20" /></clipPath>
-      </defs>
-      <g clipPath="url(#ps-frame)">
-        <rect width="300" height="330" fill="url(#ps-bg)" />
-        {/* wrist and forearm */}
-        <path d="M118 262 L182 262 L190 340 L110 340 Z" fill="url(#ps-skin)" />
-        {/* fingers rising out of the top of the frame, with soft joint creases */}
-        {fingers.map(f => (
-          <g key={f.x} transform={`rotate(${f.tilt} ${f.x + f.w / 2} 150)`}>
-            <rect x={f.x} y={f.top} width={f.w} height={150 - f.top} rx={f.w / 2} fill="url(#ps-finger)" />
-            <path d={`M${f.x + 4} 118 H${f.x + f.w - 4} M${f.x + 4} 82 H${f.x + f.w - 4}`} stroke="#a97855" strokeOpacity=".35" strokeWidth="1.4" strokeLinecap="round" />
-          </g>
-        ))}
-        {/* palm body */}
-        <path d="M92 146 H206 C214 168 216 204 204 234 C192 262 164 276 148 276 C130 276 104 262 94 234 C84 204 84 168 92 146 Z" fill="url(#ps-skin)" />
-        {/* thumb and thenar mound */}
-        <path d="M96 190 C70 176 50 150 56 128 C62 114 80 118 92 140 C100 156 104 172 108 184 Z" fill="url(#ps-finger)" />
-        <path d="M94 168 C84 200 96 242 132 262 C112 262 92 240 88 206 C86 190 88 178 94 168 Z" fill="url(#ps-mound)" />
-        {/* knuckle pads */}
-        <path d="M100 152 H204" stroke="#a97855" strokeOpacity=".3" strokeWidth="1.4" />
-        {/* the main creases */}
-        <path d="M200 166 C176 150 150 154 128 160 C112 164 104 160 98 154" fill="none" stroke="#ff8a7a" strokeWidth="3" strokeLinecap="round" />
-        <path d="M98 190 C124 178 160 184 198 206" fill="none" stroke="#7aa2ff" strokeWidth="3" strokeLinecap="round" />
-        <path d="M104 160 C92 192 100 232 134 258" fill="none" stroke="#7ae2a0" strokeWidth="3" strokeLinecap="round" />
-        {/* optional fate line, fainter and dotted */}
-        <path d="M150 268 C146 240 150 214 154 190" fill="none" stroke="#f3c969" strokeWidth="2.4" strokeLinecap="round" strokeDasharray="1 7" />
-        {/* the guide box: only the palm needs to sit inside */}
-        <rect x="68" y="136" width="168" height="156" rx="38" fill="none" stroke="#e8d08a" strokeWidth="2.4" strokeDasharray="8 6" />
-        {/* labels */}
-        <g fontSize="11" fontWeight="600" fontFamily="inherit" stroke="#1a2234" strokeWidth="3" paintOrder="stroke">
-          <text x="244" y="164" fill="#ff8a7a">Heart</text>
-          <text x="244" y="214" fill="#8fb0ff">Head</text>
-          <text x="20" y="246" fill="#7ae2a0">Life</text>
-          <text x="244" y="268" fill="#f3c969">Fate</text>
-          <text x="244" y="281" fill="#f3c969" fontSize="9">(optional)</text>
-          <text x="150" y="128" fill="#d9cdf0" textAnchor="middle" fontSize="10" opacity=".9">fingers can go above the box</text>
-        </g>
-      </g>
-    </svg>
-  );
-}
-
 /** Two small "not this" examples so people do not show the back of the hand or a fist. */
-function PalmAvoidGuide() {
-  return (
-    <div className="palm-avoid" aria-label="Avoid these hand positions">
-      <figure>
-        <svg viewBox="0 0 80 80" aria-hidden="true">
-          <rect width="80" height="80" rx="10" fill="#1d2335" />
-          {[22, 33, 44, 55].map(x => <g key={x}><rect x={x} y="8" width="9" height="34" rx="4.5" fill="#cfa07a" /><ellipse cx={x + 4.5} cy="14" rx="3.4" ry="4.4" fill="#f1d9c4" /></g>)}
-          <path d="M20 40 H66 Q70 60 56 72 H30 Q16 60 20 40 Z" fill="#c99872" />
-          <path d="M26 52 q6 -4 12 0 M42 56 q6 -4 12 0" stroke="#a97855" strokeWidth="1.4" fill="none" />
-          <path d="M8 8 L72 72 M72 8 L8 72" stroke="#ff6b6b" strokeWidth="5" strokeLinecap="round" opacity=".85" />
-        </svg>
-        <figcaption>Back of hand</figcaption>
-      </figure>
-      <figure>
-        <svg viewBox="0 0 80 80" aria-hidden="true">
-          <rect width="80" height="80" rx="10" fill="#1d2335" />
-          <rect x="18" y="26" width="44" height="34" rx="14" fill="#c99872" />
-          {[24, 34, 44, 54].map(x => <rect key={x} x={x - 4} y="24" width="10" height="14" rx="5" fill="#d9ab84" stroke="#a97855" strokeWidth="1" />)}
-          <path d="M8 8 L72 72 M72 8 L8 72" stroke="#ff6b6b" strokeWidth="5" strokeLinecap="round" opacity=".85" />
-        </svg>
-        <figcaption>Closed fist</figcaption>
-      </figure>
-    </div>
-  );
-}
-
 export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: PalmSceneProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -2147,7 +2065,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
               </div>
             </div>
           )}
-          {!stream && !capturedPalm && <div className="camera-placeholder palm-placeholder"><PalmSampleGuide /><span>Open the palm camera to begin</span></div>}
+          {!stream && !capturedPalm && <div className="camera-placeholder">✋<span>Open the palm camera to begin</span></div>}
 
           {!capturedPalm && stream && (
             <>
@@ -2246,7 +2164,7 @@ export function PalmScene({ onNext, focusLine, agoraCameraTrack, onAnalyzed }: P
           </> : analyzing
             ? <div className="empty-result analyzing-result"><span className="palm-spinner" aria-hidden="true" />Analyzing your palm… the line readings will appear here.</div>
             : <div className="empty-result palm-sample">
-              <PalmAvoidGuide />
+              <img className="palm-guide-img" src="/palm-guide.webp" alt="How to show your palm: inner palm flat and open inside the box with fingers above it; avoid the back of the hand and a closed fist. Heart, Head, Life and optional Fate lines are marked." width={1199} height={1312} />
               <p className="palm-sample-caption"><strong>Show only your inner palm inside the box.</strong> Fingers can rise above it. Face the light, hold about an arm's length away, and keep the palm flat and open.</p>
               <p className="palm-sample-hint">Capture a validated palm to populate the synchronized interpretation panel.</p>
             </div>}
