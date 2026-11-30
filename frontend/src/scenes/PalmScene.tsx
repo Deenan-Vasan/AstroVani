@@ -62,8 +62,9 @@ const EMPTY_QUALITY: CameraQuality = { brightness: 0, sharpness: 0, lightingOkay
 // The guide frames the INNER PALM only (wrist to knuckles plus the thumb base); fingers may
 // rise out of the top of the frame. Box is in normalised video-frame coordinates, a little
 // wider than the drawn window because the window is a framing aid, not a hard border.
-// Validation window, a little looser than the drawn box (52% x 62%, low in the frame).
-const PALM_GUIDE = { left: 0.22, right: 0.78, top: 0.30, bottom: 0.97 };
+// Validation window, a little looser than the drawn box (52% x 62%, ending above the
+// readiness chips and buttons along the bottom of the camera).
+const PALM_GUIDE = { left: 0.22, right: 0.78, top: 0.16, bottom: 0.90 };
 const PALM_LANDMARKS = [0, 1, 2, 5, 9, 13, 17];
 function palmBoundsOf(points: NormalizedLandmark[]) {
   return boundsOf(PALM_LANDMARKS.map(i => points[i]).filter(Boolean));
