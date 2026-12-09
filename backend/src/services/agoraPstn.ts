@@ -30,6 +30,8 @@ async function pstnPost(body: Record<string, unknown>): Promise<PstnResult> {
     body: JSON.stringify({ appid: config.agora.appId, ...body })
   });
   const text = await response.text();
+  // Gateway replies hold only success, callid and reason, never credentials.
+  console.log(`[pstn] ${String(body.action)} -> HTTP ${response.status} ${text.slice(0, 300)}`);
   let parsed: Record<string, unknown> = {};
   try { parsed = text ? JSON.parse(text) as Record<string, unknown> : {}; } catch { /* non-JSON body */ }
   if (!response.ok) {
