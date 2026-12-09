@@ -15,8 +15,8 @@ export type TranscriptEvent = { speaker: 'user' | 'agent' | 'system'; text: stri
 export type AgentActivityState = 'speaking' | 'silent' | 'listening' | 'unknown';
 export type UiSignal = {
   type: 'ui_signal';
-  target: 'arrival' | 'birth_sky' | 'kundli' | 'palmistry' | 'cosmic_thread' | 'planet' | 'palm_line' | 'kundli_guidance';
-  action: 'show' | 'hide' | 'highlight' | 'reset';
+  target: 'arrival' | 'birth_sky' | 'kundli' | 'palmistry' | 'cosmic_thread' | 'planet' | 'palm_line' | 'kundli_guidance' | 'astrologer';
+  action: 'show' | 'hide' | 'highlight' | 'reset' | 'offer';
   value?: string;
 };
 
@@ -543,8 +543,8 @@ function decodeBase64Utf8(value: string) {
   return new TextDecoder().decode(bytes);
 }
 
-const allowedUiTargets = new Set(['arrival', 'birth_sky', 'kundli', 'palmistry', 'cosmic_thread', 'planet', 'palm_line', 'kundli_guidance']);
-const allowedUiActions = new Set(['show', 'hide', 'highlight', 'reset']);
+const allowedUiTargets = new Set(['arrival', 'birth_sky', 'kundli', 'palmistry', 'cosmic_thread', 'planet', 'palm_line', 'kundli_guidance', 'astrologer']);
+const allowedUiActions = new Set(['show', 'hide', 'highlight', 'reset', 'offer']);
 const allowedPlanets = new Set(['sun', 'moon', 'mars', 'mercury', 'jupiter', 'venus', 'saturn', 'rahu', 'ketu']);
 const allowedPalmLines = new Set(['heart_line', 'head_line', 'life_line', 'fate_line']);
 const allowedGuidanceKinds = new Set(['puja', 'mantra', 'gemstone', 'practice']);
@@ -561,9 +561,11 @@ function parseUiSignal(content: string): UiSignal | null {
       if (action !== 'highlight' || !value || !allowedPlanets.has(value)) return null;
     } else if (target === 'palm_line') {
       if (action !== 'highlight' || !value || !allowedPalmLines.has(value)) return null;
+    } else if (target === 'astrologer') {
+      if (action !== 'offer') return null;
     } else if (target === 'kundli_guidance') {
       if (action !== 'highlight' || !value || !allowedGuidanceKinds.has(value)) return null;
-    } else if (action === 'highlight') {
+    } else if (action === 'highlight' || action === 'offer') {
       return null;
     }
     return { type: 'ui_signal', target: target as UiSignal['target'], action: action as UiSignal['action'], ...(value ? { value } : {}) };

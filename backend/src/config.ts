@@ -86,6 +86,25 @@ export const config = {
     forceGreetingViaSpeak: boolEnv('AGORA_FORCE_GREETING_VIA_SPEAK', false),
     enableUiTools: boolEnv('AGORA_ENABLE_UI_TOOLS', true)
   },
+  // Human-astrologer handoff through the Agora PSTN gateway and the Vobiz SIP trunk.
+  // Everything secret (gateway authorization, trunk credentials, astrologer numbers,
+  // webhook secret) comes from the server .env and is never logged or returned to a browser.
+  pstn: {
+    endpoint: (process.env.AGORA_PSTN_ENDPOINT || 'https://sipcm.agora.io/v1/api/pstn').trim(),
+    authorization: (process.env.AGORA_PSTN_AUTH || '').trim(),
+    // Whole trunk string, e.g. host:5060;transport=udp;username=...;password=...
+    sip: (process.env.AGORA_PSTN_SIP || '').trim().replace(/^"|"$/g, ''),
+    fromNumber: (process.env.VOBIZ_FROM_NUMBER || '').trim(),
+    region: (process.env.AGORA_PSTN_REGION || 'AREA_CODE_AS').trim(),
+    astrologerNumbers: (process.env.ASTROLOGER_NUMBERS || '').split(',').map(v => v.trim()).filter(Boolean),
+    webhookSecret: (process.env.PSTN_WEBHOOK_SECRET || '').trim(),
+    // Public origin the gateway can reach. The webhook is POSTed to
+    // {publicBaseUrl}/api/pstn/webhook/{secret}.
+    publicBaseUrl: (process.env.PSTN_PUBLIC_BASE_URL || 'https://astrovani.agoraaidemo.in').trim().replace(/\/+$/, ''),
+    ringTimeoutSeconds: numberEnv('PSTN_RING_TIMEOUT_SECONDS', 40),
+    acceptTimeoutSeconds: numberEnv('PSTN_ACCEPT_TIMEOUT_SECONDS', 90),
+    maxCallSeconds: numberEnv('PSTN_MAX_CALL_SECONDS', 1800)
+  },
   openai: {
     apiKey: (process.env.OPENAI_API_KEY || '').trim(),
     model: process.env.OPENAI_MODEL || 'gpt-4o-mini',

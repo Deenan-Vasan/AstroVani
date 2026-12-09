@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { ICameraVideoTrack, IRemoteVideoTrack } from 'agora-rtc-sdk-ng';
 import type { BirthProfile, SceneName } from '../types';
 import type { AgoraConnectionState } from '../hooks/useAgoraSession';
+import { AstrologerHandoff } from './AstrologerHandoff';
 
 const prompts: Record<SceneName, string> = {
   intro: 'Start the journey and answer naturally. I will collect your birth details by voice and remember them for this session.',
@@ -23,6 +24,10 @@ type Props = {
   remoteVideoTrack: IRemoteVideoTrack | null;
   profile?: BirthProfile;
   profileProgress: Partial<BirthProfile>;
+  uid: number | null;
+  agentId: string | null;
+  astrologerOfferSignal: number;
+  getPalmSummary: () => string | undefined;
   onDisconnect: () => void;
   onToggleMic: () => void;
   onToggleCamera: () => void;
@@ -30,7 +35,7 @@ type Props = {
 
 export function GuidePanel({
   scene, transcript, connectionState, error, channel, micEnabled, cameraEnabled,
-  localVideoTrack, remoteVideoTrack, profileProgress, onDisconnect, onToggleMic, onToggleCamera
+  localVideoTrack, remoteVideoTrack, profile, profileProgress, uid, agentId, astrologerOfferSignal, getPalmSummary, onDisconnect, onToggleMic, onToggleCamera
 }: Props) {
   const localVideoRef = useRef<HTMLDivElement>(null);
   const remoteVideoRef = useRef<HTMLDivElement>(null);
@@ -102,6 +107,17 @@ export function GuidePanel({
         })}
         {!transcript.some(line => line.startsWith('You:') || line.startsWith('Jyotishi:')) && <div className="transcript-empty">Final user and Jyotishi turns will appear here.</div>}
       </div>
+
+      <AstrologerHandoff
+        live={live}
+        channel={channel}
+        uid={uid}
+        agentId={agentId}
+        profile={profile}
+        transcript={transcript}
+        offerSignal={astrologerOfferSignal}
+        getPalmSummary={getPalmSummary}
+      />
 
       {live || connecting ? (
         <div className="session-action-row">

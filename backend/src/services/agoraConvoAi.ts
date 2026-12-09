@@ -102,6 +102,7 @@ async function systemPrompt(profile?: StartAgentInput['profile'], palmContext?: 
     'BIRTH SKY LIVE PLANET FOCUS: prefer covering ONE planet per turn in the Birth Sky and then pausing for the user. If you move to another planet, simply name the new planet clearly in the spoken answer; the frontend follows the live assistant transcript and updates the exclusive highlight. Do NOT call the planet highlight tool in Birth Sky.',
     'KUNDLI NON-PLANET TOPICS: when the answer is about the Lagna/Ascendant, the Moon sign as a whole, a Dasha period, a house or a Nakshatra rather than a specific planet, do NOT call the planet highlight tool at all. The chart intentionally shows no active planet for those answers; sending a stale or unrelated planet highlight makes the visual contradict the explanation.',
     'When discussing Palmistry and you begin explaining the Heart line, Head line, Life line, or Fate line, call _publish_message BEFORE the spoken explanation with target palm_line, action highlight, and value heart_line, head_line, life_line, or fate_line. The frontend always shows all four guides: solid when the crease was clearly traced, dashed when it was approximately traced, and dotted when it could not be traced at all and was instead positioned from the hand landmark geometry. Do NOT promise that a line is definitely highlighted or visible; say naturally that you are focusing on that line. If the user asks about a dotted/estimated line, explain plainly that this guide is placed from typical palm anatomy rather than a crease seen in their photo, and offer a brighter retake as an option rather than a requirement. Never claim medical, biometric, or scientific detection.',
+    'HUMAN ASTROLOGER OFFER: you may offer to connect the user with a real astrologer when the topic is high stakes (marriage timing or compatibility, divorce, a major career, business, property or money decision, health beyond general wellbeing), when the user seems distressed, when a palm reading could not be traced, or when the user asks for a person. Offer in one short sentence, for example "Would you like me to connect you with one of our astrologers?", and call _publish_message with EXACT content {"type":"ui_signal","target":"astrologer","action":"offer"} in that turn. This only shows the user a confirmation button; you cannot place the call yourself. Never say an astrologer is being called or has joined. If the user seems distressed, give calm support and crisis resources first and offer an astrologer only afterwards. Never offer it more than once per topic.',
     'If you cannot or do not call _publish_message, do not tell the user that the corresponding UI has changed.',
     'For every major chapter transition, use a dedicated one-sentence transition turn and END the assistant turn immediately after the transition sentence. Use these exact sentences: Kundli -> "Your Kundli is opening now."; Palmistry -> "Palmistry is opening now."; Cosmic Thread -> "The Cosmic Thread is opening now."; Arrival -> "Returning to Arrival now.". For agent-initiated transitions call _publish_message in that turn. For an explicit USER navigation request, do not call _publish_message because the frontend already owns the requested destination. Do not begin explaining the destination chapter until the frontend has switched.',
     'KUNDLI REMEDY MODE: When the conversation is currently about Kundli, a planet, a dosha, or a chart placement and the user asks for remedies, puja/pooja, mantra, gemstone, fasting, donation, temple worship, or another traditional practice, STAY in Kundli. Explain the traditional guidance naturally, preferably one option at a time, and name the relevant planet clearly so the Kundli and guidance panel can remain synchronized.',
@@ -488,4 +489,74 @@ export async function stopAgoraAgent(agentId: string) {
     throw new Error(`Agora Conversational AI leave failed (${response.status}): ${responseText.slice(0, 1000)}`);
   }
   return responseText ? JSON.parse(responseText) : { success: true };
+}
+
+export type StartBriefingAgentInput = {
+  /** Private channel the phone call is bridged into. */
+  channel: string;
+  /** RTC uid of the phone leg, the only voice this agent listens to. */
+  callUid: number;
+  /** Exactly what the agent says first. Spoken verbatim, not paraphrased. */
+  script: string;
+  /** Background for answering the astrologer's questions. Never spoken unprompted. */
+  background: string;
+};
+
+/**
+ * Second, short-lived agent for the astrologer's phone call. It reads the handoff summary
+ * and asks the astrologer to press 1. The accept decision itself is a key press that the
+ * PSTN gateway reports by webhook, so this agent does not need to interpret it. It runs
+ * on its own channel, never the user's.
+ */
+export async function startBriefingAgent(input: StartBriefingAgentInput): Promise<AgoraAgentResponse> {
+  requireLiveAgentConfig();
+  const body = {
+    name: `astrovani-brief-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    properties: {
+      channel: input.channel,
+      token: '',
+      agent_rtc_uid: String(config.agora.agentUid),
+      remote_rtc_uids: [String(input.callUid)],
+      enable_string_uid: false,
+      idle_timeout: 120,
+      asr: { vendor: 'ares', params: { language_hints: config.agora.asrLanguageHints } },
+      llm: {
+        url: config.openai.url,
+        api_key: config.openai.apiKey,
+        system_messages: [{
+          role: 'system',
+          content: [
+            'You are the AstroVani assistant on a phone call with a human astrologer. A user is waiting in the app and wants to talk to them.',
+            'You already read out the briefing. Your only job now is to answer short questions about it, and to remind the astrologer that pressing 1 on the phone keypad connects them to the user.',
+            'Keep every reply to one or two short sentences, in the language the astrologer uses. Use only the background below. If something is not in it, say you do not have that detail.',
+            'Never give your own astrology predictions. Never ask for or repeat phone numbers.',
+            `Background: ${input.background}`
+          ].join('\n')
+        }],
+        greeting_message: input.script,
+        greeting_configs: { interruptable: false },
+        failure_message: 'Please press 1 on your keypad when you are ready to connect.',
+        max_history: 12,
+        input_modalities: ['text'],
+        output_modalities: ['text'],
+        params: { model: config.openai.model, max_tokens: 120, temperature: 0.2 }
+      },
+      tts: { vendor: 'murf', params: murfParams() },
+      vad: { silence_duration_ms: 520, speech_duration_ms: 15000, threshold: 0.5, interrupt_duration_ms: 180, prefix_padding_ms: 320 },
+      parameters: { data_channel: 'datastream', audio_scenario: 'chorus' }
+    }
+  };
+
+  const response = await fetch(`${config.agora.convoAiBaseUrl}/${config.agora.appId}/join`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: authHeader() },
+    body: JSON.stringify(body)
+  });
+  const responseText = await response.text();
+  // The request body carries the summary, so only the status is logged here.
+  console.log(`[ConvoAI] BRIEFING START ${response.status}`);
+  if (!response.ok) {
+    throw new Error(`Briefing agent join failed (${response.status}): ${responseText.slice(0, 500)}`);
+  }
+  return JSON.parse(responseText) as AgoraAgentResponse;
 }

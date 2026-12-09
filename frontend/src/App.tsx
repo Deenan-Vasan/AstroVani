@@ -728,6 +728,7 @@ export default function App() {
   const [spokenPlanets, setSpokenPlanets] = useState<string[]>([]);
   const [spokenPalmLine, setSpokenPalmLine] = useState<PalmLineId>();
   const [kundliGuidance, setKundliGuidance] = useState<KundliGuidance>();
+  const [astrologerOfferSignal, setAstrologerOfferSignal] = useState(0);
   const transcriptRef = useRef<string[]>([]);
   const extractionBusyRef = useRef(false);
   const profileCompletedRef = useRef(false);
@@ -1505,6 +1506,11 @@ export default function App() {
   }, [scene, commitChapterScene]);
 
   const handleUiSignal = useCallback((signal: UiSignal) => {
+    // The guide offers a human astrologer. This only shows the user a confirmation; it never places a call.
+    if (signal.target === 'astrologer' && signal.action === 'offer') {
+      setAstrologerOfferSignal(n => n + 1);
+      return;
+    }
     const chapterMap: Partial<Record<UiSignal['target'], SceneName>> = {
       arrival: 'intro',
       birth_sky: 'sky',
@@ -2042,6 +2048,10 @@ export default function App() {
           remoteVideoTrack={agora.remoteVideoTrack}
           profile={profile}
           profileProgress={profileProgress}
+          uid={agora.uid}
+          agentId={agora.agentId}
+          astrologerOfferSignal={astrologerOfferSignal}
+          getPalmSummary={() => palmResultRef.current?.summary}
           onDisconnect={agora.stop}
           onToggleMic={agora.toggleMic}
           onToggleCamera={agora.toggleCamera}

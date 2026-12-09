@@ -109,3 +109,26 @@ export async function analyzePalm(
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ imageDataUrl, enhancedImageDataUrl, creaseCandidateImageDataUrl, cvCandidates, thumbSide })
   }));
 }
+
+export type HandoffStatus = 'calling' | 'briefing' | 'connecting' | 'connected' | 'ended' | 'unavailable' | 'cancelled' | 'failed';
+
+export async function getHandoffAvailable() {
+  return json<{ available: boolean }>(await fetch(apiUrl('/api/handoff/available')));
+}
+
+export async function requestHandoff(input: {
+  channel: string; clientUid: number; agentId?: string; profile?: Partial<BirthProfile>;
+  palmSummary?: string; reason?: string; recentUserLines?: string[];
+}) {
+  return json<{ id: string; status: HandoffStatus }>(await fetch(apiUrl('/api/handoff/request'), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input)
+  }));
+}
+
+export async function getHandoffStatus(id: string) {
+  return json<{ id: string; status: HandoffStatus; message: string }>(await fetch(apiUrl(`/api/handoff/${encodeURIComponent(id)}`)));
+}
+
+export async function cancelHandoff(id: string) {
+  return json<{ success: boolean }>(await fetch(apiUrl(`/api/handoff/${encodeURIComponent(id)}/cancel`), { method: 'POST' }));
+}

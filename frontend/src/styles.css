@@ -874,3 +874,12 @@ html, body, #root { height: 100%; overflow: hidden; }
 
 .line-card.status-not_clear.line-fate_line span { color: #c9b27a; }
 .line-card.status-not_clear.line-fate_line strong { color: #c9b27a; }
+
+/* Human astrologer handoff */
+.handoff-card { margin: 10px 0; padding: 12px 14px; border: 1px solid #3b2e4c; border-radius: 14px; background: rgba(28,22,39,.72); color: #d9cfe6; font-size: 13px; }
+.handoff-card strong { display: block; margin-bottom: 4px; color: #f1e6c8; }
+.handoff-card p { margin: 4px 0 8px; line-height: 1.5; color: #aa9ebe; }
+.handoff-card .handoff-note { font-size: 12px; margin-bottom: 0; }
+.handoff-btn { width: 100%; border-radius: 12px; padding: 10px 14px; border-color: rgba(233,202,132,.45); color: #f1e6c8; }
+.handoff-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.handoff-actions .primary-btn { padding: 9px 14px; font-size: 12px; }
