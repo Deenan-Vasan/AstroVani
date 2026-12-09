@@ -76,14 +76,25 @@ export function AstrologerHandoff({ live, channel, uid, agentId, profile, transc
       handoffIdRef.current = id;
       setStatus(first);
       stopPolling();
+      let misses = 0;
       pollRef.current = window.setInterval(async () => {
         try {
           const s = await getHandoffStatus(id);
+          misses = 0;
           setStatus(s.status);
           setMessage(s.message);
           if (TERMINAL.includes(s.status) && s.status !== 'connected') stopPolling();
           // Once connected, keep a slow poll only to notice the astrologer leaving.
-        } catch { /* a missed poll is fine, the next one will catch up */ }
+        } catch {
+          // One missed poll is fine. If the request keeps failing (for example the backend
+          // restarted and lost this handoff), stop instead of polling forever.
+          misses += 1;
+          if (misses >= 4) {
+            stopPolling();
+            setStatus('failed');
+            setMessage('The astrologer request was interrupted. You can try again.');
+          }
+        }
       }, 2000);
     } catch (e) {
       setPhase('idle');

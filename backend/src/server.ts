@@ -336,8 +336,13 @@ app.post('/api/handoff/:id/cancel', async (req, res) => {
  * and never retries, so the work happens after the response.
  */
 app.post('/api/pstn/webhook/:secret', (req, res) => {
-  if (!webhookSecretMatches(req.params.secret)) return res.status(404).end();
+  if (!webhookSecretMatches(req.params.secret)) {
+    console.warn('[pstn] webhook rejected: the secret in the URL does not match PSTN_WEBHOOK_SECRET');
+    return res.status(404).end();
+  }
   res.status(200).json({ ok: true });
+  // Log every event so a missing one (for example a key press) is easy to spot while testing.
+  console.log(`[pstn] webhook ${String(req.body?.event ?? 'unknown')}${req.body?.digits ? ` digits=${String(req.body.digits)}` : ''}`);
   void handleGatewayEvent(req.body ?? {}).catch(error => {
     console.error('PSTN webhook handling failed:', error instanceof Error ? error.message : error);
   });

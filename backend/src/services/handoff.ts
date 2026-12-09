@@ -164,6 +164,11 @@ async function dial(h: Handoff) {
   }
   if (!result.success || !result.callid) return void tryNext(h, result.reason || 'outbound rejected');
   h.callId = result.callid;
+  // The gateway only replies once the phone has been answered, so success here means the
+  // astrologer is on the line. Start the briefing from this point, instead of relying only on
+  // the webhook, which can be late or lost (it needs the public tunnel to be reachable).
+  // startBriefing is idempotent, so a webhook that arrives as well does no harm.
+  later(h, 1000, () => { void startBriefing(h); });
   later(h, config.pstn.ringTimeoutSeconds * 1000, () => { if (h.status === 'calling') void tryNext(h, 'no answer'); });
 }
 

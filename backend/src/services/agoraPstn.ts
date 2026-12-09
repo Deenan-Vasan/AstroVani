@@ -75,7 +75,10 @@ export function pstnRebridge(input: {
     callid: input.callid,
     channel: input.channel,
     uid: String(input.uid),
-    token: '',
+    // The gateway rejects an empty token on rebridge ("token, channel, and uid required").
+    // The Primary Certificate is disabled, so the value is not verified; use the App ID as a
+    // non-empty placeholder (the same approach the avatar token uses).
+    token: config.agora.appId,
     current_channel: input.currentChannel,
     current_uid: String(input.currentUid),
     webhook_url: pstnWebhookUrl(),
