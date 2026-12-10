@@ -1,5 +1,6 @@
 import { multilingualPromptRules } from './languageGuide.js';
 import { config } from '../config.js';
+import { rtcTokensEnabled, serverRtcToken } from './rtcTokens.js';
 import { describeChartForPrompt, generateChart } from './chartGenerator.js';
 
 export type StartAgentInput = {
@@ -171,7 +172,7 @@ export function getTtsDiagnostics() {
 }
 
 
-function avatarConfig() {
+function avatarConfig(channel?: string) {
   if (!config.anam.apiKey || !config.anam.avatarId) return undefined;
   let extras: Record<string, unknown> = {};
   if (config.anam.extraParamsJson) {
@@ -185,7 +186,8 @@ function avatarConfig() {
       api_key: config.anam.apiKey,
       avatar_id: config.anam.avatarId,
       agora_uid: String(config.agora.avatarUid),
-      agora_token: config.agora.avatarToken,
+      // With a certificate the avatar gets its own short-lived token for this channel.
+      agora_token: channel && rtcTokensEnabled() ? serverRtcToken(channel, config.agora.avatarUid) : config.agora.avatarToken,
       sample_rate: config.anam.sampleRate,
       quality: config.anam.quality,
       video_encoding: config.anam.videoEncoding,
@@ -250,9 +252,9 @@ export async function startAgoraAgent(input: StartAgentInput): Promise<AgoraAgen
     name: `astrovani-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     properties: {
       channel: input.channel,
-      // App Certificate is disabled for this demo project.
-      // Conversational AI still expects the token field, so send an empty string.
-      token: '',
+      // A short-lived token for the agent's uid when a certificate is configured; otherwise
+      // (App-ID-only demo mode) the field is still required, so it is an empty string.
+      token: serverRtcToken(input.channel, agentUid),
       agent_rtc_uid: String(agentUid),
       remote_rtc_uids: [String(input.clientUid)],
       enable_string_uid: false,
@@ -284,7 +286,7 @@ export async function startAgoraAgent(input: StartAgentInput): Promise<AgoraAgen
         vendor: 'murf',
         params: murfParams()
       },
-      ...(avatarConfig() ? { avatar: avatarConfig() } : {}),
+      ...(avatarConfig(input.channel) ? { avatar: avatarConfig(input.channel) } : {}),
       vad: {
         silence_duration_ms: 520,
         speech_duration_ms: 15000,
@@ -539,7 +541,7 @@ export async function startBriefingAgent(input: StartBriefingAgentInput): Promis
     name: `astrovani-brief-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     properties: {
       channel: input.channel,
-      token: '',
+      token: serverRtcToken(input.channel, config.agora.agentUid),
       agent_rtc_uid: String(config.agora.agentUid),
       remote_rtc_uids: [String(input.callUid)],
       enable_string_uid: false,

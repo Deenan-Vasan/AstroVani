@@ -9,9 +9,25 @@ import { makeChannelName, makeRtcUid } from './services/agoraRtcSession.js';
 import { getAvatarDiagnostics, getTtsDiagnostics, speakAgoraAgent, startAgoraAgent, stopAgoraAgent, thinkAgoraAgent, updateAgoraAgentChart, updateAgoraAgentLanguage, updateAgoraAgentPalm } from './services/agoraConvoAi.js';
 import { extractBirthProfile } from './services/profileExtractor.js';
 import { analyzePalmWithVision } from './services/palmVision.js';
-import { HandoffError, cancelHandoff, getHandoff, handleGatewayEvent, handoffAvailable, requestHandoff, webhookSecretMatches } from './services/handoff.js';
+import { HandoffError, cancelHandoff, getHandoff, handleGatewayEvent, handoffAvailable, handoffOwner, requestHandoff, webhookSecretMatches } from './services/handoff.js';
+import { pstnSetupProblems } from './services/agoraPstn.js';
+import { assertRtcTokensReady, rtcToken, rtcTokensEnabled } from './services/rtcTokens.js';
+import { RateLimiter, issueSession, rememberSessionAgent, sessionKeyValid, sessionOwnsAgent } from './services/security.js';
 
 const app = express();
+// Behind nginx the real client address arrives in X-Forwarded-For. Trust exactly one proxy hop
+// so the per-IP rate limits below see the visitor, not nginx.
+app.set('trust proxy', 1);
+
+const sessionLimiter = new RateLimiter(config.security.sessionsPerIpPerHour, 60 * 60 * 1000);
+const handoffIpLimiter = new RateLimiter(config.security.handoffPerIpPerHour, 60 * 60 * 1000);
+const handoffSessionLimiter = new RateLimiter(config.security.handoffPerSessionPerHour, 60 * 60 * 1000);
+const handoffGlobalLimiter = new RateLimiter(config.security.handoffGlobalPerHour, 60 * 60 * 1000);
+
+/** The secret issued with the RTC session, sent back by the browser on calls that cost money. */
+function sessionKeyOf(req: express.Request) {
+  return String(req.header('x-session-key') ?? '');
+}
 // `*` opts out of the allow-list entirely; otherwise only the configured frontend
 // origins may call the API from a browser. Requests without an Origin header
 // (curl, health checks, server-to-server) are always allowed.
@@ -83,24 +99,47 @@ app.post('/api/session', async (req, res) => {
   }
 });
 
-app.post('/api/agora/rtc-session', (_req, res) => {
+app.post('/api/agora/rtc-session', (req, res) => {
   try {
+    if (!sessionLimiter.allow(req.ip ?? 'unknown')) {
+      res.setHeader('Retry-After', String(sessionLimiter.retryAfterSeconds(req.ip ?? 'unknown')));
+      return res.status(429).json({ error: 'Too many sessions started from this address. Please try again later.' });
+    }
     if (!config.agora.appId) {
       return res.status(503).json({ error: 'Agora RTC is not configured. Add AGORA_APP_ID to .env.' });
     }
     const channel = makeChannelName();
     const uid = makeRtcUid();
+    const sessionKey = issueSession(channel, uid);
     return res.json({
       appId: config.agora.appId,
       channel,
       uid,
+      sessionKey,
+      // Empty in App-ID-only demo mode.
+      token: rtcToken(channel, uid),
       agentUid: config.agora.agentUid,
       avatarUid: config.agora.avatarUid,
-      authentication: 'app-id-only'
+      authentication: rtcTokensEnabled() ? 'token' : 'app-id-only'
     });
   } catch (error) {
     return res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to create Agora RTC session.' });
   }
+});
+
+const renewTokenSchema = z.object({ channel: z.string().min(1).max(120), uid: z.number().int().positive() });
+const renewLimiter = new RateLimiter(60, 60 * 60 * 1000);
+
+/** Fresh token for a live session, so the browser can stay connected past the token lifetime. */
+app.post('/api/agora/rtc-token', (req, res) => {
+  const parsed = renewTokenSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'channel and uid are required' });
+  const { channel, uid } = parsed.data;
+  if (!sessionKeyValid(channel, sessionKeyOf(req), uid)) {
+    return res.status(401).json({ error: 'Session expired. Please start your journey again.' });
+  }
+  if (!renewLimiter.allow(channel)) return res.status(429).json({ error: 'Too many token requests.' });
+  return res.json({ token: rtcToken(channel, uid) });
 });
 
 const startAgentSchema = z.object({
@@ -114,8 +153,14 @@ const startAgentSchema = z.object({
 app.post('/api/agora/agent/start', async (req, res) => {
   const parsed = startAgentSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid Agora agent start request', details: parsed.error.flatten() });
+  // Starting an agent spends LLM, TTS and avatar credit, so only the session that created
+  // this channel may do it.
+  if (!sessionKeyValid(parsed.data.channel, sessionKeyOf(req), parsed.data.clientUid)) {
+    return res.status(401).json({ error: 'Session expired. Please start your journey again.' });
+  }
   try {
     const agent = await startAgoraAgent(parsed.data);
+    rememberSessionAgent(parsed.data.channel, agent.agent_id);
     return res.json(agent);
   } catch (error) {
     console.error('Agora agent start failed:', error);
@@ -292,7 +337,7 @@ app.post('/api/experience/event', (req, res) => {
 const handoffRequestSchema = z.object({
   channel: z.string().min(1).max(120),
   clientUid: z.number().int().positive(),
-  agentId: z.string().min(1).max(120).optional(),
+  agentId: z.string().min(1).max(120),
   profile: sessionSchema.partial().optional(),
   palmSummary: z.string().max(800).optional(),
   reason: z.string().max(300).optional(),
@@ -307,8 +352,25 @@ app.get('/api/handoff/available', (_req, res) => {
 app.post('/api/handoff/request', async (req, res) => {
   const parsed = handoffRequestSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: 'Invalid handoff request', details: parsed.error.flatten() });
+  const d = parsed.data;
+  // A phone call is only placed for a live session that this server issued, with a guide agent
+  // that the same session started. Anything else is refused before any call is made.
+  if (!sessionKeyValid(d.channel, sessionKeyOf(req), d.clientUid) || !sessionOwnsAgent(d.channel, d.agentId)) {
+    return res.status(401).json({ error: 'Session expired. Please start your journey again.' });
+  }
+  const ip = req.ip ?? 'unknown';
+  const limited = [
+    [handoffSessionLimiter, d.channel],
+    [handoffIpLimiter, ip],
+    [handoffGlobalLimiter, 'all']
+  ] as const;
+  for (const [limiter, key] of limited) {
+    if (!limiter.allow(key)) {
+      res.setHeader('Retry-After', String(limiter.retryAfterSeconds(key)));
+      return res.status(429).json({ error: 'Too many astrologer requests. Please try again later.' });
+    }
+  }
   try {
-    const d = parsed.data;
     const result = await requestHandoff({
       userChannel: d.channel, userUid: d.clientUid, guideAgentId: d.agentId, profile: d.profile,
       palmSummary: d.palmSummary, reason: d.reason, recentUserLines: d.recentUserLines, focus: d.focus
@@ -321,13 +383,21 @@ app.post('/api/handoff/request', async (req, res) => {
   }
 });
 
+/** A handoff can only be read or cancelled by the session it belongs to. */
+function ownsHandoff(req: express.Request) {
+  const owner = handoffOwner(String(req.params.id));
+  return Boolean(owner && sessionKeyValid(owner, sessionKeyOf(req)));
+}
+
 app.get('/api/handoff/:id', (req, res) => {
+  if (!ownsHandoff(req)) return res.status(404).json({ error: 'Unknown handoff' });
   const found = getHandoff(req.params.id);
   if (!found) return res.status(404).json({ error: 'Unknown handoff' });
   return res.json(found);
 });
 
 app.post('/api/handoff/:id/cancel', async (req, res) => {
+  if (!ownsHandoff(req)) return res.status(404).json({ success: false });
   const ok = await cancelHandoff(req.params.id);
   return res.status(ok ? 200 : 404).json({ success: ok });
 });
@@ -351,7 +421,14 @@ app.post('/api/pstn/webhook/:secret', (req, res) => {
   });
 });
 
+assertRtcTokensReady();
+
 app.listen(config.port, () => {
   console.log(`AstroVani API running on http://localhost:${config.port}`);
+  console.log(rtcTokensEnabled() ? '[startup] RTC token authentication is on.' : '[startup] RTC token authentication is off (App-ID-only demo mode).');
+  const handoffProblems = pstnSetupProblems();
+  console.log(handoffProblems.length === 0
+    ? '[startup] Astrologer handoff is on.'
+    : `[startup] Astrologer handoff is off: ${handoffProblems.join('; ')}.`);
   console.log(`Mode: real astronomical birth-chart calculation / ${config.mockMode ? 'mock-capable integrations' : 'live integrations'}`);
 });
