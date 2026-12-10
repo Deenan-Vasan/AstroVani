@@ -37,7 +37,6 @@ Also included:
 backend/                 Express API (TypeScript, built with tsc)
   src/server.ts            routes (session, agent control, palm, handoff, PSTN webhook)
   src/config.ts            environment settings and CORS allow-list
-  src/startupChecks.ts     refuses to start with a bad handoff configuration
   src/services/
     agoraConvoAi.ts        Conversational AI start/update, Jyotishi prompt, UI-signal rules
     languageGuide.ts       multilingual prompt rules
@@ -45,7 +44,7 @@ backend/                 Express API (TypeScript, built with tsc)
     chartGenerator.ts      birth chart from real astronomical calculation
     birthLocation.ts       place -> coordinates + timezone
     palmVision.ts, palmTraits.ts   palm line analysis and wording
-    agoraPstn.ts, handoff.ts, pstnUrlCheck.ts   astrologer handoff
+    agoraPstn.ts, handoff.ts   astrologer handoff
 frontend/                React + Vite app
   src/App.tsx              journey orchestration, chapter lock, handoff and reset logic
   src/hooks/useAgoraSession.ts   Agora RTC, transcripts, data-stream UI signals
@@ -107,7 +106,7 @@ instructions. Tunnels are for local testing only.
 | Murf TTS | `MURF_API_KEY`, `MURF_VOICE_ID`, `MURF_LOCALE`, `MURF_MODEL`, `MURF_RATE`, `MURF_PITCH`, `MURF_SAMPLE_RATE`, `MURF_BASE_URL`, `MURF_EXTRA_PARAMS_JSON` |
 | Anam Avatar | `ANAM_API_KEY`, `ANAM_AVATAR_ID`, `ANAM_SAMPLE_RATE`, `ANAM_QUALITY`, `ANAM_VIDEO_ENCODING`, `ANAM_EXTRA_PARAMS_JSON` |
 | Reserved, not used yet | `MOCK_MODE` (only changes a label in `/api/health` and the startup log; the chart is always calculated), `ASTROLOGY_PROVIDER`, `GEOCODING_API_KEY` |
-| Human astrologer handoff | `AGORA_PSTN_AUTH`, `AGORA_PSTN_SIP`, `VOBIZ_FROM_NUMBER`, `ASTROLOGER_NUMBERS`, `PSTN_WEBHOOK_SECRET`, `PSTN_PUBLIC_BASE_URL`, `PSTN_ENFORCE_PUBLIC_URL`, `AGORA_PSTN_REGION`, `PSTN_RING_TIMEOUT_SECONDS`, `PSTN_ACCEPT_TIMEOUT_SECONDS`, `PSTN_MAX_CALL_SECONDS` |
+| Human astrologer handoff | `AGORA_PSTN_AUTH`, `AGORA_PSTN_SIP`, `VOBIZ_FROM_NUMBER`, `ASTROLOGER_NUMBERS`, `PSTN_WEBHOOK_SECRET`, `PSTN_PUBLIC_BASE_URL`, `AGORA_PSTN_REGION`, `PSTN_RING_TIMEOUT_SECONDS`, `PSTN_ACCEPT_TIMEOUT_SECONDS`, `PSTN_MAX_CALL_SECONDS` |
 
 The Anam and Murf values are read automatically: the avatar is enabled when both Anam values are set. The handoff stays
 off until its required values are set. **Never commit `.env`** (it is git-ignored) or paste its values into chats or
@@ -372,6 +371,4 @@ breaks if they are absent.
 
 - Secrets live only in `.env` (git-ignored). On the server keep it at mode `600` and do not leave `.env.bak` copies.
 - The PSTN webhook is unsigned; the long random secret in its URL is its only protection. Keep it out of logs and chats.
-- `PSTN_PUBLIC_BASE_URL` has no default, and the server refuses to start with it missing (and, in production, with a
-  tunnel, plain-http or private address).
 - Rotate any key, trunk password or webhook secret that has been exposed.
