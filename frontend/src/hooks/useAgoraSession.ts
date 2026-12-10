@@ -15,8 +15,8 @@ export type TranscriptEvent = { speaker: 'user' | 'agent' | 'system'; text: stri
 export type AgentActivityState = 'speaking' | 'silent' | 'listening' | 'unknown';
 export type UiSignal = {
   type: 'ui_signal';
-  target: 'arrival' | 'birth_sky' | 'kundli' | 'palmistry' | 'cosmic_thread' | 'planet' | 'palm_line' | 'kundli_guidance';
-  action: 'show' | 'hide' | 'highlight' | 'reset';
+  target: 'arrival' | 'birth_sky' | 'kundli' | 'palmistry' | 'cosmic_thread' | 'planet' | 'palm_line' | 'kundli_guidance' | 'astrologer';
+  action: 'show' | 'hide' | 'highlight' | 'reset' | 'offer';
   value?: string;
 };
 
@@ -154,6 +154,7 @@ export function useAgoraSession(
       firstAssistantLoggedRef.current = true;
       console.log('[ConvoAI transcript] first final assistant event:', { key, text: normalized });
     }
+    console.log(`[timeline] ${pending.speaker} says:`, normalized.slice(0, 90));
     emit({ speaker: pending.speaker, text: normalized });
   }, [emit]);
 
@@ -302,6 +303,7 @@ export function useAgoraSession(
 
     // Register BEFORE the request. Some deployments publish the mirrored USER
     // transcription before the HTTP /speak call resolves.
+    console.log('[timeline] app SPEAK ->', normalized.slice(0, 90));
     const syntheticKey = rememberRecentUtterance(syntheticSpeakRef.current, normalized, 20000);
     try {
       await speakAgoraAgent(id, normalized, options?.interruptable ?? true, options?.priority);
@@ -437,6 +439,21 @@ export function useAgoraSession(
     }
   }, [cleanupRtc, clearPendingTurns, emit, handleDataStream, state]);
 
+  /**
+   * Bring the guide back into the SAME channel after a human astrologer's call. The old
+   * guide was stopped when the astrologer joined; this starts a new one that already knows
+   * the chapter, says a short welcome back and does not restart onboarding.
+   */
+  const resumeGuide = useCallback(async (profile: BirthProfile | undefined, resume: { chapter?: string; language?: string }) => {
+    if (state !== 'connected' || !channel || !uid) throw new Error('The session is not connected.');
+    agentActivityRef.current = 'unknown';
+    const agent = await startAgoraAgent({ channel, clientUid: uid, profile, resume });
+    agentIdRef.current = agent.agent_id;
+    setAgentId(agent.agent_id);
+    emit({ speaker: 'system', text: 'Jyotishi has rejoined the session.' });
+    return agent.agent_id;
+  }, [channel, emit, state, uid]);
+
   const toggleMic = useCallback(async () => {
     const next = !micEnabled;
     await micRef.current?.setEnabled(next);
@@ -454,7 +471,7 @@ export function useAgoraSession(
   return {
     state, error, channel, uid, micEnabled, cameraEnabled,
     localVideoTrack, remoteVideoTrack, remoteVideoUid, agentId,
-    start, stop, speak, ask, switchLanguage, toggleMic, toggleCamera
+    start, stop, speak, ask, switchLanguage, toggleMic, toggleCamera, resumeGuide
   };
 }
 
@@ -543,8 +560,8 @@ function decodeBase64Utf8(value: string) {
   return new TextDecoder().decode(bytes);
 }
 
-const allowedUiTargets = new Set(['arrival', 'birth_sky', 'kundli', 'palmistry', 'cosmic_thread', 'planet', 'palm_line', 'kundli_guidance']);
-const allowedUiActions = new Set(['show', 'hide', 'highlight', 'reset']);
+const allowedUiTargets = new Set(['arrival', 'birth_sky', 'kundli', 'palmistry', 'cosmic_thread', 'planet', 'palm_line', 'kundli_guidance', 'astrologer']);
+const allowedUiActions = new Set(['show', 'hide', 'highlight', 'reset', 'offer']);
 const allowedPlanets = new Set(['sun', 'moon', 'mars', 'mercury', 'jupiter', 'venus', 'saturn', 'rahu', 'ketu']);
 const allowedPalmLines = new Set(['heart_line', 'head_line', 'life_line', 'fate_line']);
 const allowedGuidanceKinds = new Set(['puja', 'mantra', 'gemstone', 'practice']);
@@ -561,9 +578,11 @@ function parseUiSignal(content: string): UiSignal | null {
       if (action !== 'highlight' || !value || !allowedPlanets.has(value)) return null;
     } else if (target === 'palm_line') {
       if (action !== 'highlight' || !value || !allowedPalmLines.has(value)) return null;
+    } else if (target === 'astrologer') {
+      if (action !== 'offer') return null;
     } else if (target === 'kundli_guidance') {
       if (action !== 'highlight' || !value || !allowedGuidanceKinds.has(value)) return null;
-    } else if (action === 'highlight') {
+    } else if (action === 'highlight' || action === 'offer') {
       return null;
     }
     return { type: 'ui_signal', target: target as UiSignal['target'], action: action as UiSignal['action'], ...(value ? { value } : {}) };

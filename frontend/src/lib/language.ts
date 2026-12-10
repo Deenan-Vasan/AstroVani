@@ -116,7 +116,13 @@ export function nextLanguage(previous: LangCode, text: string): LangCode {
   if (isTransliteratedEnglish(text)) return 'en';
   const detected = detectScriptLanguage(text);
   if (!detected) return previous;
-  if (detected !== 'latin') return detected;
+  if (detected !== 'latin') {
+    // A single word in another script is most often a name or place the user was just asked for
+    // ("Madurai" heard as the Tamil spelling of it), not a change of language. Switching on it
+    // made the guide answer in Tamil to an English speaker. A real switch has at least two words.
+    const words = text.split(/[\s.,!?;:।'"()\-]+/u).filter(Boolean).length;
+    return words >= 2 ? detected : previous;
+  }
   const englishWords = (text.match(ENGLISH_STOPWORDS) || []).length;
   return englishWords >= 2 ? 'en' : previous;
 }

@@ -9,6 +9,7 @@ import { makeChannelName, makeRtcUid } from './services/agoraRtcSession.js';
 import { getAvatarDiagnostics, getTtsDiagnostics, speakAgoraAgent, startAgoraAgent, stopAgoraAgent, thinkAgoraAgent, updateAgoraAgentChart, updateAgoraAgentLanguage, updateAgoraAgentPalm } from './services/agoraConvoAi.js';
 import { extractBirthProfile } from './services/profileExtractor.js';
 import { analyzePalmWithVision } from './services/palmVision.js';
+import { HandoffError, cancelHandoff, getHandoff, handleGatewayEvent, handoffAvailable, requestHandoff, webhookSecretMatches } from './services/handoff.js';
 
 const app = express();
 // `*` opts out of the allow-list entirely; otherwise only the configured frontend
@@ -105,7 +106,9 @@ app.post('/api/agora/rtc-session', (_req, res) => {
 const startAgentSchema = z.object({
   channel: z.string().min(1),
   clientUid: z.number().int().positive(),
-  profile: sessionSchema.partial().optional()
+  profile: sessionSchema.partial().optional(),
+  // Set when the guide is brought back after a human astrologer's call.
+  resume: z.object({ chapter: z.string().max(40).optional(), language: z.string().max(8).optional() }).optional()
 });
 
 app.post('/api/agora/agent/start', async (req, res) => {
@@ -279,6 +282,73 @@ app.post('/api/experience/event', (req, res) => {
   const event = String(req.body?.event || '');
   if (!event) return res.status(400).json({ error: 'event is required' });
   return res.json({ accepted: true, event, at: new Date().toISOString() });
+});
+
+
+// ---------------------------------------------------------------------------
+// Human astrologer handoff (Agora PSTN gateway + Vobiz trunk)
+// ---------------------------------------------------------------------------
+
+const handoffRequestSchema = z.object({
+  channel: z.string().min(1).max(120),
+  clientUid: z.number().int().positive(),
+  agentId: z.string().min(1).max(120).optional(),
+  profile: sessionSchema.partial().optional(),
+  palmSummary: z.string().max(800).optional(),
+  reason: z.string().max(300).optional(),
+  recentUserLines: z.array(z.string().max(300)).max(6).optional(),
+  focus: z.string().max(120).optional()
+});
+
+app.get('/api/handoff/available', (_req, res) => {
+  res.json({ available: handoffAvailable() });
+});
+
+app.post('/api/handoff/request', async (req, res) => {
+  const parsed = handoffRequestSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Invalid handoff request', details: parsed.error.flatten() });
+  try {
+    const d = parsed.data;
+    const result = await requestHandoff({
+      userChannel: d.channel, userUid: d.clientUid, guideAgentId: d.agentId, profile: d.profile,
+      palmSummary: d.palmSummary, reason: d.reason, recentUserLines: d.recentUserLines, focus: d.focus
+    });
+    return res.json(result);
+  } catch (error) {
+    if (error instanceof HandoffError) return res.status(error.httpStatus).json({ error: error.message });
+    console.error('Handoff request failed:', error instanceof Error ? error.message : error);
+    return res.status(502).json({ error: 'Unable to reach an astrologer right now.' });
+  }
+});
+
+app.get('/api/handoff/:id', (req, res) => {
+  const found = getHandoff(req.params.id);
+  if (!found) return res.status(404).json({ error: 'Unknown handoff' });
+  return res.json(found);
+});
+
+app.post('/api/handoff/:id/cancel', async (req, res) => {
+  const ok = await cancelHandoff(req.params.id);
+  return res.status(ok ? 200 : 404).json({ success: ok });
+});
+
+/**
+ * Gateway lifecycle events. The gateway does not sign outbound webhooks, so the URL itself
+ * carries a long random secret (PSTN_WEBHOOK_SECRET) and events are only honoured for a
+ * call that a handoff here created. It must answer fast: the gateway gives up after 5 s
+ * and never retries, so the work happens after the response.
+ */
+app.post('/api/pstn/webhook/:secret', (req, res) => {
+  if (!webhookSecretMatches(req.params.secret)) {
+    console.warn('[pstn] webhook rejected: the secret in the URL does not match PSTN_WEBHOOK_SECRET');
+    return res.status(404).end();
+  }
+  res.status(200).json({ ok: true });
+  // Log every event so a missing one (for example a key press) is easy to spot while testing.
+  console.log(`[pstn] webhook ${String(req.body?.event ?? 'unknown')}${req.body?.digits ? ` digits=${String(req.body.digits)}` : ''}`);
+  void handleGatewayEvent(req.body ?? {}).catch(error => {
+    console.error('PSTN webhook handling failed:', error instanceof Error ? error.message : error);
+  });
 });
 
 app.listen(config.port, () => {
