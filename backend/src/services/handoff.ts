@@ -90,7 +90,8 @@ function describeNeed(who: string, ask: string, focus?: string) {
   if (focus) {
     // "book this puja" -> "book the Ganesha Puja"; "book puja" -> "book puja (the Ganesha Puja shown in the app)".
     const named = t.replace(/\b(?:this|that|the)\s+(?:puja|pooja|gemstone|stone|mantra|practice|remedy|ritual)\b/i, `the ${focus}`);
-    t = named !== t ? named : (t.toLowerCase().includes(focus.toLowerCase()) ? t : `${t} (the ${focus} shown in the app)`);
+    const bare = t.replace(/\b(?:this|that|it)$/i, `the ${focus}`);
+    t = named !== t ? named : bare !== t ? bare : (t.toLowerCase().includes(focus.toLowerCase()) ? t : `${t} (the ${focus} shown in the app)`);
   }
   const support = 'looking for your support';
   let m = t.match(/^i\s+want\s+to\s+(.+)$/i);

@@ -724,6 +724,24 @@ export default function App() {
   // Last planet whose Traditional Guidance was on screen: booking / astrologer turns name no planet
   // and must keep showing that one instead of falling back to the general (Ganesha) guidance.
   const lastGuidancePlanetRef = useRef<string | undefined>(undefined);
+  // When the user last asked to book / arrange something (epoch ms). For a while after that, the guide's
+  // replies (which mention a puja but name no planet) must not swap the guidance panel.
+  const bookingTurnAtRef = useRef(0);
+  const holdGuidanceOnBooking = (prev: KundliGuidance | undefined, next: KundliGuidance, text: string): KundliGuidance => {
+    const userBookingActive = Date.now() - bookingTurnAtRef.current < 30_000;
+    // The user just asked to book / buy "this": the guide's reply is about what is already on screen
+    // (same planet, same card type), so it must not change the card type or the planet.
+    if (userBookingActive && prev?.mode === 'remedies' && (next.planet === prev.planet || next.planet === 'General')) {
+      const locked = { ...prev, activeKind: prev.activeKind ?? next.activeKind, gemstoneName: prev.gemstoneName ?? next.gemstoneName };
+      return JSON.stringify(locked) === JSON.stringify(prev) ? prev : locked;
+    }
+    if (next.planet !== 'General') return next;
+    const booking = /\b(astrologer|book(?:ing)?|arrange|arranged|connect(?:ing)? you|hold)\b/i.test(text) || userBookingActive;
+    if (!booking) return next;
+    if (prev?.mode === 'remedies' && prev.planet !== 'General') return prev;
+    const carried = lastGuidancePlanetRef.current;
+    return carried ? { ...next, planet: carried, title: `Traditional Guidance · ${carried}` } : next;
+  };
   astrologerOnCallRef.current = astrologerOnCall;
   // The other chapters are built from the user's own birth details, so the journey rail
   // stays locked until the cosmic profile has been completed.
@@ -1211,11 +1229,8 @@ export default function App() {
             // Booking / astrologer turns ("I can connect you with an astrologer to book this
             // puja") mention a puja but name no planet. They must not replace the current
             // planet's guidance with the general fallback.
-            if (guidance.planet === 'General' && /\b(astrologer|book(?:ing)?|arrange|arranged|connect(?:ing)? you|hold)\b/i.test(event.text)) {
-              if (prev?.mode === 'remedies' && prev.planet !== 'General') return prev;
-              const carried = lastGuidancePlanetRef.current;
-              if (carried) return { ...guidance, planet: carried, title: `Traditional Guidance · ${carried}` };
-            }
+            const held = holdGuidanceOnBooking(prev, guidance, event.text);
+            if (held !== guidance) return held;
             // If an explicit _publish_message guidance signal just selected the
             // currently spoken remedy category, keep that selection authoritative.
             if (prev?.mode === 'remedies' && Date.now() - lastGuidanceUiSignalAtRef.current < 6000 && prev.activeKind) {
@@ -1256,6 +1271,7 @@ export default function App() {
     }
     if (event.speaker === 'user' && scene === 'kundli') {
       kundliAwaitingFirstUserTurnRef.current = false;
+      if (/\b(book(?:ing)?|buy|purchase|order|arrange|astrologer)\b/i.test(event.text)) bookingTurnAtRef.current = Date.now();
       const directGuidance = isDirectKundliGuidanceRequest(event.text);
       const requestedTopic = topicFromGuidanceRequest(event.text);
       if (!directGuidance && requestedTopic !== 'General' && kundliGuidanceRef.current?.mode === 'remedies') {
@@ -1274,6 +1290,7 @@ export default function App() {
         const currentGuidancePlanet = kundliGuidanceRef.current?.planet;
         const carriedPlanet = currentGuidancePlanet && currentGuidancePlanet !== 'General' ? currentGuidancePlanet : undefined;
         const bookingTurn = /\b(book(?:ing)?|arrange|astrologer)\b/i.test(event.text);
+        if (bookingTurn) bookingTurnAtRef.current = Date.now();
         const planet = requestedPlanet ?? (topic === 'General' ? (carriedPlanet ?? spokenPlanetsRef.current[0] ?? (bookingTurn ? lastGuidancePlanetRef.current : undefined)) : undefined) ?? 'General';
         pendingGuidanceUserIntentRef.current = { kind, at: Date.now() };
         lastGuidanceUiSignalAtRef.current = Date.now();
@@ -1694,6 +1711,8 @@ export default function App() {
     const guidance = guidanceFromText(event.text, currentPlanet ? [currentPlanet] : []);
     if (guidance) {
       setKundliGuidance(prev => {
+        const held = holdGuidanceOnBooking(prev, guidance, event.text);
+        if (held !== guidance) return held;
         if (prev?.mode === 'remedies' && Date.now() - lastGuidanceUiSignalAtRef.current < 6000 && prev.activeKind) {
           return { ...guidance, activeKind: prev.activeKind };
         }
@@ -1926,11 +1945,8 @@ export default function App() {
       const guidance = nonPlanetSubject ? undefined : guidanceFromText(text, focus ? [focus] : spokenPlanetsRef.current);
       if (guidance) {
         setKundliGuidance(prev => {
-          if (guidance.planet === 'General' && /\b(astrologer|book(?:ing)?|arrange|arranged|connect(?:ing)? you|hold)\b/i.test(text)) {
-            if (prev?.mode === 'remedies' && prev.planet !== 'General') return prev;
-            const carried = lastGuidancePlanetRef.current;
-            if (carried) return { ...guidance, planet: carried, title: `Traditional Guidance · ${carried}` };
-          }
+          const held = holdGuidanceOnBooking(prev, guidance, text);
+          if (held !== guidance) return held;
           const next = (prev?.mode === 'remedies' && Date.now() - lastGuidanceUiSignalAtRef.current < 6000 && prev.activeKind)
             ? { ...guidance, activeKind: prev.activeKind }
             : guidance;
@@ -2069,6 +2085,7 @@ export default function App() {
     kundliAwaitingFirstUserTurnRef.current = false;
     palmResultRef.current = null;
     lastGuidancePlanetRef.current = undefined;
+    bookingTurnAtRef.current = 0;
     recentUserTextsRef.current = [];
     profileProgressRef.current = {};
     transcriptRef.current = [];
