@@ -1,8 +1,9 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ICameraVideoTrack, IRemoteVideoTrack } from 'agora-rtc-sdk-ng';
 import type { BirthProfile, SceneName } from '../types';
 import type { AgoraConnectionState } from '../hooks/useAgoraSession';
 import { AstrologerHandoff } from './AstrologerHandoff';
+import type { HandoffStatus } from '../api';
 
 const prompts: Record<SceneName, string> = {
   intro: 'Start the journey and answer naturally. I will collect your birth details by voice and remember them for this session.',
@@ -29,17 +30,25 @@ type Props = {
   astrologerOfferSignal: number;
   getPalmSummary: () => string | undefined;
   onDisconnect: () => void;
+  onResumeGuide?: () => Promise<void>;
+  getHandoffFocus?: () => string | undefined;
+  onHandoffStatusChange?: (status: HandoffStatus | null) => void;
   onToggleMic: () => void;
   onToggleCamera: () => void;
 };
 
 export function GuidePanel({
   scene, transcript, connectionState, error, channel, micEnabled, cameraEnabled,
-  localVideoTrack, remoteVideoTrack, profile, profileProgress, uid, agentId, astrologerOfferSignal, getPalmSummary, onDisconnect, onToggleMic, onToggleCamera
+  localVideoTrack, remoteVideoTrack, profile, profileProgress, uid, agentId, astrologerOfferSignal, getPalmSummary, onDisconnect, onToggleMic, onToggleCamera, onResumeGuide, onHandoffStatusChange, getHandoffFocus
 }: Props) {
   const localVideoRef = useRef<HTMLDivElement>(null);
   const remoteVideoRef = useRef<HTMLDivElement>(null);
   const transcriptRef = useRef<HTMLDivElement>(null);
+  // Once the astrologer has joined, the guide is stopped and its video ends: say so instead of "Avatar waiting".
+  const [handoffStatus, setHandoffStatus] = useState<HandoffStatus | null>(null);
+  const withAstrologer = handoffStatus === 'connected';
+  const guideAway = handoffStatus === 'ended';
+  const handleStatus = useCallback((status: HandoffStatus | null) => { setHandoffStatus(status); onHandoffStatusChange?.(status); }, [onHandoffStatusChange]);
 
   useEffect(() => {
     if (!localVideoTrack || !localVideoRef.current) return;
@@ -78,7 +87,7 @@ export function GuidePanel({
       </div>
 
       {live && <div className="rtc-video-stack">
-        <div className="rtc-video-tile stacked-video avatar-video"><div ref={remoteVideoRef} className="rtc-video-surface" />{!remoteVideoTrack && <div className="rtc-video-placeholder">Avatar waiting</div>}<span>Jyotishi</span><i className="speaking-pulse" /></div>
+        <div className="rtc-video-tile stacked-video avatar-video"><div ref={remoteVideoRef} className="rtc-video-surface" />{!remoteVideoTrack && <div className="rtc-video-placeholder">{withAstrologer ? 'With your astrologer' : guideAway ? 'Jyotishi is away' : 'Avatar waiting'}</div>}<span>{withAstrologer ? 'Astrologer' : 'Jyotishi'}</span>{!withAstrologer && <i className="speaking-pulse" />}</div>
         <div className="rtc-video-tile stacked-video user-video"><div ref={localVideoRef} className="rtc-video-surface" /><span>You</span></div>
       </div>}
 
@@ -117,6 +126,9 @@ export function GuidePanel({
         transcript={transcript}
         offerSignal={astrologerOfferSignal}
         getPalmSummary={getPalmSummary}
+        onStatusChange={handleStatus}
+        onResumeGuide={onResumeGuide}
+        getFocus={getHandoffFocus}
       />
 
       {live || connecting ? (

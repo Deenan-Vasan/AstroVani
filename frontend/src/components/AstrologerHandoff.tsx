@@ -12,22 +12,31 @@ type Props = {
   /** Increments each time the AI guide offers an astrologer. */
   offerSignal: number;
   getPalmSummary: () => string | undefined;
+  /** Lets the panel show who is on the call (the guide leaves once the astrologer joins). */
+  onStatusChange?: (status: HandoffStatus | null) => void;
+  /** Starts the guide again in this channel after the astrologer has left. */
+  onResumeGuide?: () => Promise<void>;
+  /** What the user is looking at (for example "Ganesha Puja"), so the astrologer is told what to book. */
+  getFocus?: () => string | undefined;
 };
 
 const TERMINAL: HandoffStatus[] = ['connected', 'ended', 'unavailable', 'cancelled', 'failed'];
 
 /**
- * "Talk to an astrologer": asks for consent, starts the handoff on the backend and shows
+ * Astrologer handoff: asks for consent, starts the handoff on the backend and shows
  * its progress. The phone call and the move into this channel are handled server-side;
  * the browser only has to keep playing remote audio, which the Agora hook already does.
  */
-export function AstrologerHandoff({ live, channel, uid, agentId, profile, transcript, offerSignal, getPalmSummary }: Props) {
+export function AstrologerHandoff({ live, channel, uid, agentId, profile, transcript, offerSignal, getPalmSummary, onStatusChange, onResumeGuide, getFocus }: Props) {
   const [available, setAvailable] = useState(false);
   const [phase, setPhase] = useState<'idle' | 'confirm' | 'working'>('idle');
   const [status, setStatus] = useState<HandoffStatus | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [resuming, setResuming] = useState(false);
   const handoffIdRef = useRef<string | null>(null);
+
+  useEffect(() => { onStatusChange?.(status); }, [status, onStatusChange]);
   const pollRef = useRef<number | undefined>(undefined);
   const lastOfferRef = useRef(0);
 
@@ -43,7 +52,7 @@ export function AstrologerHandoff({ live, channel, uid, agentId, profile, transc
   }, []);
   useEffect(() => stopPolling, [stopPolling]);
 
-  // The guide offered an astrologer: show the same confirmation as the button does.
+  // The guide offered an astrologer (or the user asked for one): show the confirmation card.
   useEffect(() => {
     if (offerSignal > lastOfferRef.current) {
       lastOfferRef.current = offerSignal;
@@ -71,7 +80,7 @@ export function AstrologerHandoff({ live, channel, uid, agentId, profile, transc
     try {
       const { id, status: first } = await requestHandoff({
         channel, clientUid: uid, agentId: agentId ?? undefined, profile,
-        palmSummary: getPalmSummary(), recentUserLines: userLines
+        palmSummary: getPalmSummary(), recentUserLines: userLines, focus: getFocus?.()
       });
       handoffIdRef.current = id;
       setStatus(first);
@@ -101,7 +110,7 @@ export function AstrologerHandoff({ live, channel, uid, agentId, profile, transc
       setStatus(null);
       setError(e instanceof Error ? e.message : 'Unable to reach an astrologer right now.');
     }
-  }, [agentId, channel, getPalmSummary, profile, stopPolling, transcript, uid]);
+  }, [agentId, channel, getFocus, getPalmSummary, profile, stopPolling, transcript, uid]);
 
   const cancel = useCallback(async () => {
     const id = handoffIdRef.current;
@@ -113,6 +122,23 @@ export function AstrologerHandoff({ live, channel, uid, agentId, profile, transc
     setMessage('');
   }, [stopPolling]);
 
+  const resumeGuide = useCallback(async () => {
+    if (!onResumeGuide) return;
+    setResuming(true);
+    setError('');
+    try {
+      await onResumeGuide();
+      handoffIdRef.current = null;
+      setPhase('idle');
+      setStatus(null);
+      setMessage('');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Jyotishi could not rejoin. Please try again.');
+    } finally {
+      setResuming(false);
+    }
+  }, [onResumeGuide]);
+
   const dismiss = useCallback(() => {
     handoffIdRef.current = null;
     setPhase('idle');
@@ -122,11 +148,13 @@ export function AstrologerHandoff({ live, channel, uid, agentId, profile, transc
 
   if (!live || !available) return null;
 
+  // No standing button: the confirmation card only appears when the user asks for an
+  // astrologer by voice, or the guide offers one (both arrive as the offer signal).
   if (phase === 'idle') {
+    if (!error) return null;
     return (
       <div className="handoff-card">
-        {error && <div className="integration-error">{error}</div>}
-        <button className="ghost-btn handoff-btn" onClick={() => setPhase('confirm')}>Talk to an astrologer</button>
+        <div className="integration-error">{error}</div>
       </div>
     );
   }
@@ -151,7 +179,12 @@ export function AstrologerHandoff({ live, channel, uid, agentId, profile, transc
       <p>{message}</p>
       {status === 'connected' && <p className="handoff-note">Speak as you normally would. Jyotishi has stepped back.</p>}
       {working && <div className="handoff-actions"><button className="ghost-btn" onClick={() => void cancel()}>Cancel</button></div>}
-      {status && !working && status !== 'connected' && <div className="handoff-actions"><button className="ghost-btn" onClick={dismiss}>Close</button></div>}
+      {status === 'ended' && onResumeGuide && <>
+        <p className="handoff-note">Your journey is where you left it. Jyotishi can rejoin and continue from here.</p>
+        <div className="handoff-actions"><button className="primary-btn" disabled={resuming} onClick={() => void resumeGuide()}>{resuming ? 'Bringing Jyotishi back…' : 'Continue with Jyotishi'}</button></div>
+        {error && <div className="integration-error">{error}</div>}
+      </>}
+      {status && !working && status !== 'connected' && !(status === 'ended' && onResumeGuide) && <div className="handoff-actions"><button className="ghost-btn" onClick={dismiss}>Close</button></div>}
     </div>
   );
 }

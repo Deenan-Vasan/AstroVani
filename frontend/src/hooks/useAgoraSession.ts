@@ -154,6 +154,7 @@ export function useAgoraSession(
       firstAssistantLoggedRef.current = true;
       console.log('[ConvoAI transcript] first final assistant event:', { key, text: normalized });
     }
+    console.log(`[timeline] ${pending.speaker} says:`, normalized.slice(0, 90));
     emit({ speaker: pending.speaker, text: normalized });
   }, [emit]);
 
@@ -302,6 +303,7 @@ export function useAgoraSession(
 
     // Register BEFORE the request. Some deployments publish the mirrored USER
     // transcription before the HTTP /speak call resolves.
+    console.log('[timeline] app SPEAK ->', normalized.slice(0, 90));
     const syntheticKey = rememberRecentUtterance(syntheticSpeakRef.current, normalized, 20000);
     try {
       await speakAgoraAgent(id, normalized, options?.interruptable ?? true, options?.priority);
@@ -437,6 +439,21 @@ export function useAgoraSession(
     }
   }, [cleanupRtc, clearPendingTurns, emit, handleDataStream, state]);
 
+  /**
+   * Bring the guide back into the SAME channel after a human astrologer's call. The old
+   * guide was stopped when the astrologer joined; this starts a new one that already knows
+   * the chapter, says a short welcome back and does not restart onboarding.
+   */
+  const resumeGuide = useCallback(async (profile: BirthProfile | undefined, resume: { chapter?: string; language?: string }) => {
+    if (state !== 'connected' || !channel || !uid) throw new Error('The session is not connected.');
+    agentActivityRef.current = 'unknown';
+    const agent = await startAgoraAgent({ channel, clientUid: uid, profile, resume });
+    agentIdRef.current = agent.agent_id;
+    setAgentId(agent.agent_id);
+    emit({ speaker: 'system', text: 'Jyotishi has rejoined the session.' });
+    return agent.agent_id;
+  }, [channel, emit, state, uid]);
+
   const toggleMic = useCallback(async () => {
     const next = !micEnabled;
     await micRef.current?.setEnabled(next);
@@ -454,7 +471,7 @@ export function useAgoraSession(
   return {
     state, error, channel, uid, micEnabled, cameraEnabled,
     localVideoTrack, remoteVideoTrack, remoteVideoUid, agentId,
-    start, stop, speak, ask, switchLanguage, toggleMic, toggleCamera
+    start, stop, speak, ask, switchLanguage, toggleMic, toggleCamera, resumeGuide
   };
 }
 

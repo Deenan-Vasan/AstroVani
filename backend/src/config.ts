@@ -81,6 +81,7 @@ export const config = {
     // otherwise falls back to en-US, which is why Tamil speech went unrecognised). More than one
     // language makes ARES recognise them together with no explicit switching.
     asrLanguage: asrLanguageEnv(),
+    asrLanguageHints: asrLanguageEnv().split(','),
     greeting: process.env.AGORA_AGENT_GREETING || 'Namaste. Welcome to AstroVani, The Cosmic Journey. Together we can explore your birth sky, Kundli, palm, and life timeline through a live visual journey. To begin, tell me your name in any language.',
     greetingInterruptible: boolEnv('AGORA_GREETING_INTERRUPTIBLE', false),
     forceGreetingViaSpeak: boolEnv('AGORA_FORCE_GREETING_VIA_SPEAK', false),

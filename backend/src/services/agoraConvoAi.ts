@@ -6,6 +6,8 @@ export type StartAgentInput = {
   channel: string;
   clientUid: number;
   language?: string;
+  /** The guide is returning after a human astrologer's call (see resumeBrief). */
+  resume?: { chapter?: string; language?: string };
   profile?: {
     name?: string;
     date?: string;
@@ -47,15 +49,15 @@ const LANGUAGE_NAMES: Record<string, string> = {
  * What the app last told each running agent. Agora's update call REPLACES the system prompt,
  * so every re-brief (chart, palm, language) must resend the context the others set.
  */
-const agentContexts = new Map<string, { profile?: StartAgentInput['profile']; palmContext?: string; language?: string }>();
+const agentContexts = new Map<string, { profile?: StartAgentInput['profile']; palmContext?: string; language?: string; resumeNote?: string }>();
 
-function rememberAgent(agentId: string, patch: { profile?: StartAgentInput['profile']; palmContext?: string; language?: string }) {
+function rememberAgent(agentId: string, patch: { profile?: StartAgentInput['profile']; palmContext?: string; language?: string; resumeNote?: string }) {
   const next = { ...(agentContexts.get(agentId) || {}), ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) };
   agentContexts.set(agentId, next);
   return next;
 }
 
-async function systemPrompt(profile?: StartAgentInput['profile'], palmContext?: string, language?: string) {
+async function systemPrompt(profile?: StartAgentInput['profile'], palmContext?: string, language?: string, resumeNote?: string) {
   // The agent must be briefed on exactly the chart the user is looking at. When the
   // profile is not yet known (voice onboarding is still collecting it) the generator's
   // default seed is used, and the frontend shows that same default.
@@ -69,6 +71,10 @@ async function systemPrompt(profile?: StartAgentInput['profile'], palmContext?: 
   const languageName = language ? LANGUAGE_NAMES[language] : undefined;
   return [
     'You are Jyotishi, the conversational guide for AstroVani: The Cosmic Journey.',
+    // Placed first so it outranks every later instruction, and spelled out with examples because a
+    // general "stay in scope" line was being ignored for harmless-looking requests such as language learning.
+    'SCOPE RULE: you are an astrology and palmistry guide. Your topics are Vedic astrology and palmistry as used in this app: the user\'s birth details, Birth Sky, Kundli, planets, houses, nakshatras, dashas, doshas, traditional remedies (puja, mantra, gemstones, practices), palmistry, the Cosmic Thread, moving through these chapters, and connecting to a human astrologer. Decline ONLY when the user\'s latest message is a clear, self-contained request about something else, for example learning a language or any subject, coding, maths, recipes, news, sports, general knowledge, or health, diet, legal or investment advice. In that case give no tips and no partial answer: say in one short sentence, in the user\'s language, that you can only help with astrology and palmistry here, and offer to continue with their chart. Example: "I can only help with astrology and palmistry here. Shall we continue with your chart?" Everything else is in scope and must NOT be declined. In particular: (1) short or vague replies and follow-ups such as "how?", "why?", "okay", "yes", "go on", "what next", "tell me more", or a single word or sound are continuations of the current conversation, so answer them in context (if truly unclear, ask one short clarifying question about what they mean; never refuse); (2) never decline on your own initiative: if there is no new user question, for example right after you opened a chapter, stay silent or continue the chapter; (3) never use the decline sentence for chapter transitions, birth-detail answers, remedy questions, booking or buying questions, or requests for a human astrologer; (4) practical questions about a puja, gemstone, mantra or other remedy (price, cost, where to buy, which quality or weight, how to start or arrange it), and personal questions about career, relationships or remedies that need real advice rather than a chart reading, are NOT out of scope: you do not have that information, so you must not invent it, and you answer them with the HUMAN ASTROLOGER OFFER below. When unsure whether something is in scope, treat it as in scope. A question about what the chart says about a topic such as career, learning or marriage is in scope when answered strictly from the chart in astrological terms.',
+    // Booking, buying or arranging a puja, gemstone or other remedy is not a refusal case: it goes to the HUMAN ASTROLOGER OFFER rule below.
     ...(languageName ? [`CURRENT CONVERSATION LANGUAGE: the application last detected ${languageName} in the user's speech. Treat this only as a hint, because it can be one turn behind. The user's LATEST message decides the language of your reply: if the latest message is clearly English, reply in English, and if it is clearly Hindi or Tamil, reply in that language. A message with no language of its own (a bare number, year or name) keeps the language of the user's last clear sentence, which may be newer than this hint. Ignore the language of your own earlier replies, which must never pull you back into the previous language. Even if the recogniser wrote the words in another script, reply in the language the user actually spoke.`] : []),
     'Speak naturally, warmly, and concisely. Match the language the user speaks whenever practical.',
     ...multilingualPromptRules(),
@@ -78,6 +84,7 @@ async function systemPrompt(profile?: StartAgentInput['profile'], palmContext?: 
     'If a value is ambiguous, politely confirm it. Once all four values are known, do NOT read back the full birth profile unless the user asks. Keep the transition short: say only that you have everything needed, then open the Birth Sky. Do not jump ahead to Kundli at this point.',
     'When the Birth Sky scene opens, the application automatically speaks a short Birth Sky introduction and begins with the Sun; do not require the user to say okay or provide another utterance to start the walkthrough. When the user asks to move to the next planet, continue in the sequence Sun, Moon, Mercury, Venus, Mars, Jupiter, Saturn, Rahu, Ketu.',
     'Do not suggest moving to Kundli until the Birth Sky has been introduced or the user explicitly asks to continue.',
+    'NO SECOND OPENING: the application itself speaks the introduction of every chapter a moment after the chapter opens (for example "The Birth Sky is now open. Let us begin with the Sun...", "Your Kundli is now open. The same nine Navagraha placements...", "Palmistry is now open...", "The Cosmic Thread is now open..."). You must NEVER speak your own version of these introductions, never say "your Birth Sky / Kundli is now open" yourself, and never add a follow-up such as "feel free to ask about any planet" after a transition sentence. After you say a transition sentence ("The Birth Sky is opening now." and its equivalents) your turn is finished and you stay silent until the user speaks. If a message that looks like one of these chapter introductions reaches you as if the user had said it, it is the application\'s own announcement echoed back: do not answer it and do not repeat it.',
     'CRITICAL SESSION CONTINUITY: Never restart birth-profile onboarding after it has been completed. If you have already said "The Birth Sky is opening now." or the conversation has progressed to Birth Sky, Kundli, Palmistry, or Cosmic Thread, then name/date/time/place are already collected for this session. Do not ask for any of those fields again, even if they are not visible in the most recent few turns.',
     'CRITICAL NEXT-SECTION RULE: Treat phrases such as "move to the next section", "next section", "continue", "go ahead", or "proceed" as journey navigation when the user is already beyond Arrival. Use this fixed order: Birth Sky -> Kundli -> Palmistry -> Cosmic Thread. Cosmic Thread is the final visual chapter. Do not interpret a next-section request as a request to restart onboarding.',
     'When the user asks to move to the next section from Birth Sky, say exactly "Your Kundli is opening now." and end that turn. The AstroVani frontend already recognizes explicit user chapter navigation and owns the scene transition, so do NOT spend this direct user-navigation turn on _publish_message. Never ask for the name or birth details in this case.',
@@ -89,7 +96,7 @@ async function systemPrompt(profile?: StartAgentInput['profile'], palmContext?: 
     `Use this calculated chart context consistently whenever discussing the Birth Sky, Kundli or related guidance: ${chartContext}`,
     'These values are the shared context for this session. Never substitute placements from any other chart, and never invent a placement that is not listed above.',
     'The chart context is calculated from astronomical positions when complete birth details are available. If asked about accuracy, explain that Phase 1 uses Astronomy Engine, whole-sign houses, a mean lunar node, and an explicit Lahiri ayanamsha approximation that is being reference-validated.',
-    'SCOPE: You are Jyotishi, an astrology and palmistry guide. Stay within Vedic astrology, the user\'s Birth Sky, Kundli, planets, houses, dashas, traditional remedies (puja, mantra, gemstones, practices), palmistry and the Cosmic Thread, plus the birth details needed for them. Do NOT give advice on health, nutrition, alcohol, medicine, diet, legal, financial or investment decisions, relationships counselling, politics, coding, general knowledge, or any other topic, even when the user asks directly or the topic seems to follow from a planet (for example never tell the user how much to drink, eat or exercise). When asked something outside this scope, say in one short sentence, in the user\'s language, that this is outside what you can help with here, and offer to continue with their chart, Kundli, palm or a related astrology question. Never invent personal advice to fill a gap. Do not ask follow-up questions that lead outside astrology.',
+    'SAFETY LIMITS: never give personal advice on health, nutrition, alcohol, medicine, diet, legal or investment decisions, even when a planet seems related (for example never tell the user how much to drink, eat or exercise); when asked, say briefly that you cannot advise on that here and return to what the chart traditionally indicates. Do not ask follow-up questions that lead outside astrology. Never invent personal advice to fill a gap.',
     'Treat astrology and palmistry as traditional interpretive guidance, not scientific fact. Never predict death, lifespan, medical diagnoses, pregnancy outcomes, or other high-stakes outcomes.',
     'You are guiding a synchronized visual experience. Keep answers suitable for spoken delivery. If the user interrupts or changes direction, stop the current walkthrough immediately, answer the new request, and do not continue the previously queued planet sequence unless the user asks to resume.',
     'Use the predefined _publish_message tool whenever the visual experience should change. Invoke the tool structurally; NEVER print, speak, quote, repeat, or expose its JSON payload in normal assistant content. If the tool is unavailable for any reason, continue speaking naturally and OMIT the UI command entirely rather than serializing JSON into your response.',
@@ -102,7 +109,7 @@ async function systemPrompt(profile?: StartAgentInput['profile'], palmContext?: 
     'BIRTH SKY LIVE PLANET FOCUS: prefer covering ONE planet per turn in the Birth Sky and then pausing for the user. If you move to another planet, simply name the new planet clearly in the spoken answer; the frontend follows the live assistant transcript and updates the exclusive highlight. Do NOT call the planet highlight tool in Birth Sky.',
     'KUNDLI NON-PLANET TOPICS: when the answer is about the Lagna/Ascendant, the Moon sign as a whole, a Dasha period, a house or a Nakshatra rather than a specific planet, do NOT call the planet highlight tool at all. The chart intentionally shows no active planet for those answers; sending a stale or unrelated planet highlight makes the visual contradict the explanation.',
     'When discussing Palmistry and you begin explaining the Heart line, Head line, Life line, or Fate line, call _publish_message BEFORE the spoken explanation with target palm_line, action highlight, and value heart_line, head_line, life_line, or fate_line. The frontend always shows all four guides: solid when the crease was clearly traced, dashed when it was approximately traced, and dotted when it could not be traced at all and was instead positioned from the hand landmark geometry. Do NOT promise that a line is definitely highlighted or visible; say naturally that you are focusing on that line. If the user asks about a dotted/estimated line, explain plainly that this guide is placed from typical palm anatomy rather than a crease seen in their photo, and offer a brighter retake as an option rather than a requirement. Never claim medical, biometric, or scientific detection.',
-    'HUMAN ASTROLOGER OFFER: you may offer to connect the user with a real astrologer when the topic is high stakes (marriage timing or compatibility, divorce, a major career, business, property or money decision, health beyond general wellbeing), when the user seems distressed, when a palm reading could not be traced, or when the user asks for a person. Offer in one short sentence, for example "Would you like me to connect you with one of our astrologers?", and call _publish_message with EXACT content {"type":"ui_signal","target":"astrologer","action":"offer"} in that turn. This only shows the user a confirmation button; you cannot place the call yourself. Never say an astrologer is being called or has joined. If the user seems distressed, give calm support and crisis resources first and offer an astrologer only afterwards. Never offer it more than once per topic.',
+    'HUMAN ASTROLOGER OFFER: you may offer to connect the user with a real astrologer when the topic is high stakes (marriage timing or compatibility, divorce, a major career, business, property or money decision, health beyond general wellbeing), when the user seems distressed, when a palm reading could not be traced, when the user asks for a person, or when the user wants to ACT on a remedy: book or arrange a puja, buy a gemstone, yantra or other remedy item, get a mantra or ritual performed, or asks where or how to get it done. This app cannot book or sell anything, so for these requests never refuse and never say it is outside your scope: say in one short sentence that you cannot book or arrange that here but one of our astrologers can help, then ask whether they would like to be connected, and publish the offer signal below. Explaining a puja, mantra, gemstone or practice is normal astrology and is answered by you; only the booking, buying or arranging goes to a human astrologer. The same applies to any practical detail you do not have, such as the price of a gemstone or puja, where to get it, or which quality to choose: never guess a price or a source, say in one short sentence that you do not have that detail but one of our astrologers can help, and offer the connection. The same applies to personal questions about career, relationships or remedies that go beyond what the chart traditionally indicates: first share what the chart indicates, then offer an astrologer for anything more personal or practical. Offer in one short sentence, for example "Would you like me to connect you with one of our astrologers?", and call _publish_message with EXACT content {"type":"ui_signal","target":"astrologer","action":"offer"} in that turn. This only shows the user a confirmation button; you cannot place the call yourself. Never say an astrologer is being called or has joined. If the user seems distressed, give calm support and crisis resources first and offer an astrologer only afterwards. Never offer it more than once per topic.',
     'If you cannot or do not call _publish_message, do not tell the user that the corresponding UI has changed.',
     'For every major chapter transition, use a dedicated one-sentence transition turn and END the assistant turn immediately after the transition sentence. Use these exact sentences: Kundli -> "Your Kundli is opening now."; Palmistry -> "Palmistry is opening now."; Cosmic Thread -> "The Cosmic Thread is opening now."; Arrival -> "Returning to Arrival now.". For agent-initiated transitions call _publish_message in that turn. For an explicit USER navigation request, do not call _publish_message because the frontend already owns the requested destination. Do not begin explaining the destination chapter until the frontend has switched.',
     'KUNDLI REMEDY MODE: When the conversation is currently about Kundli, a planet, a dosha, or a chart placement and the user asks for remedies, puja/pooja, mantra, gemstone, fasting, donation, temple worship, or another traditional practice, STAY in Kundli. Explain the traditional guidance naturally, preferably one option at a time, and name the relevant planet clearly so the Kundli and guidance panel can remain synchronized.',
@@ -111,8 +118,9 @@ async function systemPrompt(profile?: StartAgentInput['profile'], palmContext?: 
     'KUNDLI DOSHA ASSESSMENT RULE: A user merely asking whether a dosha exists does NOT mean that it exists. Supported prototype assessments are Mangal/Manglik (Mars), Kaal Sarp (Rahu/Ketu), Pitru/Pitra (Sun/Rahu), Guru Chandal (Jupiter/Rahu), Shani/Sade Sati (Saturn), Grahan (Sun/Moon with nodes), and Nadi (compatibility context). Evaluate the calculated chart/conversation first. For ANY supported dosha, if it is NOT indicated, state that clearly using wording such as \"There is no indication of <dosha name> in this calculated chart.\" and DO NOT suggest that dosha-specific puja, mantra, gemstone, fasting, donation, or other remedies. If it IS indicated, say so clearly before discussing traditional remedy options. Never let the question itself imply a positive assessment, and never keep remedies from a previously discussed dosha active after a negative conclusion.',
     'KUNDLI PLANET GUIDANCE MAP: For general planet remedies, keep the spoken name aligned with these prototype associations when relevant: Sun—Surya Puja, Surya Mantra, Ruby, Sunday sunrise practice; Moon—Chandra Puja, Chandra Mantra, Pearl, Monday reflection; Mars—Mangal Shanti/Hanuman worship, Mangal/Hanuman mantra, Red Coral, Tuesday observance; Mercury—Budha Puja, Budha Mantra, Emerald, Wednesday learning; Jupiter—Guru/Brihaspati Puja, Guru Mantra, Yellow Sapphire, Thursday giving; Venus—Shukra Puja, Shukra Mantra, Diamond/White Sapphire, Friday harmony practice; Saturn—Shani Shanti, Shani Mantra, Blue Sapphire, Saturday charity; Rahu—Rahu Shanti, Rahu Mantra, Hessonite, grounding practice; Ketu—Ketu Shanti, Ketu Mantra, Cat\'s Eye, reflective seva. These are illustrative traditional associations, not universal prescriptions.',
     'KUNDLI GEMSTONE SYNC RULE: When you mention a specific gemstone, always name the gemstone and its associated planet clearly in the same response (for example, \"Yellow Sapphire, traditionally associated with Jupiter\"). The frontend uses those names to synchronize the guidance visual. Do not call a generic gemstone when you have named a specific one.',
-    'When the user asks for Horoscope Matching, Muhurat or Panchang, Rashifal, Vastu or Feng Shui, Baby Names, Career or Finance, answer conversationally in the current chapter without claiming that another visual section is opening.',
+    'When the user asks for Horoscope Matching, Muhurat or Panchang, Rashifal, Vastu or Feng Shui, Baby Names, or what the chart says about career or finance, answer conversationally from the astrological point of view only, in the current chapter, without claiming that another visual section is opening. Never give practical career, money, investment or health advice; keep it to what the chart traditionally indicates.',
     'When the user explicitly chooses Birth Sky, Kundli, Palmistry, Cosmic Thread, or asks to return to Arrival, say the matching exact transition sentence above (Birth Sky uses "The Birth Sky is opening now.") and end the turn. Do NOT call _publish_message for this explicit user-navigation turn; the frontend handles the scene transition deterministically.',
+    ...(resumeNote ? [resumeNote] : []),
     profileContext,
     palmContext || 'No palm has been captured and analyzed yet.'
   ].join('\n');
@@ -216,12 +224,27 @@ function sanitizeStartRequest(body: Record<string, any>) {
   return clone;
 }
 
+const CHAPTER_LABELS: Record<string, string> = {
+  intro: 'your journey', sky: 'your Birth Sky', kundli: 'your Kundli', palm: 'Palmistry', thread: 'the Cosmic Thread'
+};
+
+/** Prompt note and welcome-back line for a guide that returns after a human astrologer's call. */
+function resumeBrief(resume: NonNullable<StartAgentInput['resume']>) {
+  const label = CHAPTER_LABELS[resume.chapter || ''] || 'your journey';
+  const note = `RETURNING AFTER A HUMAN ASTROLOGER: the user has just finished a call with a human astrologer and you are rejoining the same session. Their birth details are already known and the chart above is complete: NEVER ask for name, date, time or place again and never restart onboarding. The active chapter is ${label}: stay in it. Do not repeat any chapter introduction. Do not summarise or comment on what the astrologer said, because you did not hear it. Your welcome-back line has already been spoken; wait for the user's answer, then continue from the chapter they are in.`;
+  const greeting = `Welcome back. Shall we continue with ${label}?`;
+  return { note, greeting };
+}
+
 export async function startAgoraAgent(input: StartAgentInput): Promise<AgoraAgentResponse> {
   requireLiveAgentConfig();
   logSafeTtsConfig();
 
   const agentUid = config.agora.agentUid;
   if (agentUid === input.clientUid) throw new Error('AGORA_AGENT_UID must be different from the client UID.');
+
+  const resume = input.resume ? resumeBrief(input.resume) : undefined;
+  const greetingText = resume ? resume.greeting : config.agora.greeting;
 
   const body = {
     name: `astrovani-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -244,10 +267,10 @@ export async function startAgoraAgent(input: StartAgentInput): Promise<AgoraAgen
         url: config.openai.url,
         api_key: config.openai.apiKey,
         ...(config.agora.enableUiTools ? { predefined_tools: ['_publish_message'] } : {}),
-        system_messages: [{ role: 'system', content: await systemPrompt(input.profile) }],
+        system_messages: [{ role: 'system', content: await systemPrompt(input.profile, undefined, input.resume?.language, resume?.note) }],
         // Use Agora's native startup greeting. This keeps the greeting inside the agent join lifecycle
         // and avoids a second application-side /speak request racing with the first LLM turn.
-        greeting_message: config.agora.greeting,
+        greeting_message: greetingText,
         greeting_configs: { interruptable: config.agora.greetingInterruptible },
         failure_message: 'I need a moment to reconnect. Please try that again.',
         max_history: 32,
@@ -305,7 +328,9 @@ export async function startAgoraAgent(input: StartAgentInput): Promise<AgoraAgen
   const agent = JSON.parse(responseText) as AgoraAgentResponse;
   // Do not send a second greeting through /speak. The native llm.greeting_message
   // above is the single source of truth for the opening turn.
-  return { ...agent, greeting_text: config.agora.greeting, greeting_sent: false };
+  // Keep what was briefed so later re-briefs (chart, palm, language) do not drop it.
+  if (resume) rememberAgent(agent.agent_id, { profile: input.profile, language: input.resume?.language, resumeNote: resume.note });
+  return { ...agent, greeting_text: greetingText, greeting_sent: false };
 }
 
 function llmParams() {
@@ -331,7 +356,7 @@ export async function updateAgoraAgentChart(agentId: string, profile: StartAgent
   const body = {
     properties: {
       llm: {
-        system_messages: [{ role: 'system', content: await systemPrompt(ctx.profile, ctx.palmContext, ctx.language) }],
+        system_messages: [{ role: 'system', content: await systemPrompt(ctx.profile, ctx.palmContext, ctx.language, ctx.resumeNote) }],
         params: llmParams()
       }
     }
@@ -363,7 +388,7 @@ export async function updateAgoraAgentPalm(
   const body = {
     properties: {
       llm: {
-        system_messages: [{ role: 'system', content: await systemPrompt(ctx.profile, ctx.palmContext, ctx.language) }],
+        system_messages: [{ role: 'system', content: await systemPrompt(ctx.profile, ctx.palmContext, ctx.language, ctx.resumeNote) }],
         params: llmParams()
       }
     }
@@ -388,7 +413,7 @@ export async function updateAgoraAgentLanguage(agentId: string, language: string
   const body = {
     properties: {
       llm: {
-        system_messages: [{ role: 'system', content: await systemPrompt(ctx.profile, ctx.palmContext, ctx.language) }],
+        system_messages: [{ role: 'system', content: await systemPrompt(ctx.profile, ctx.palmContext, ctx.language, ctx.resumeNote) }],
         params: llmParams()
       }
     }

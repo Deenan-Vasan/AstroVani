@@ -883,3 +883,55 @@ html, body, #root { height: 100%; overflow: hidden; }
 .handoff-btn { width: 100%; border-radius: 12px; padding: 10px 14px; border-color: rgba(233,202,132,.45); color: #f1e6c8; }
 .handoff-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .handoff-actions .primary-btn { padding: 9px 14px; font-size: 12px; }
+
+/* ===== Responsive fit: the guide panel controls must stay visible at any screen size =====
+   The right-hand panel is a column. Everything except the transcript keeps its natural height;
+   the transcript is the only part that shrinks. Video tiles scale with the viewport height, and
+   the microphone/camera/end buttons stay pinned to the bottom of the panel. */
+body { min-width: 0; }
+.app-main { grid-template-columns: clamp(130px, 12vw, 176px) minmax(0, 1fr) clamp(264px, 24vw, 340px); }
+.guide-panel { display: flex; flex-direction: column; min-height: 0; height: 100%; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #4a385b transparent; }
+.guide-panel > * { flex: 0 0 auto; }
+.guide-panel > .transcript-stack { flex: 1 1 90px; min-height: 56px; }
+.guide-panel .rtc-video-stack { gap: 6px; margin: 8px 0 6px; }
+.guide-panel .rtc-video-stack .stacked-video { height: auto !important; aspect-ratio: 16 / 9 !important; }
+/* Short or narrow windows: put the two videos side by side so each is shown in full. */
+@media (max-height: 860px), (max-width: 980px) {
+  .guide-panel .rtc-video-stack { grid-template-rows: none; grid-template-columns: 1fr 1fr; }
+  .guide-panel .rtc-video-stack .stacked-video { aspect-ratio: 4 / 3 !important; }
+}
+.guide-panel .media-controls { position: sticky; bottom: 0; z-index: 5; margin-top: auto; padding: 8px 0 2px; background: linear-gradient(180deg, rgba(14,10,22,0), rgba(14,10,22,.96) 30%); }
+.guide-panel .media-controls button { flex: 1 1 0; min-width: 40px; }
+.guide-panel .handoff-card { margin: 6px 0; padding: 9px 11px; font-size: 12px; }
+.handoff-actions .primary-btn, .handoff-actions .ghost-btn { flex: 1 1 110px; }
+
+/* Short screens: tighten the chrome further. */
+@media (max-height: 760px) {
+  .guide-panel .guide-prompt { display: none; }
+  .guide-panel .avatar-orb { width: 38px; height: 38px; font-size: 18px; }
+  .guide-panel .channel-chip { display: none; }
+}
+
+/* Narrow screens (tablets and phones): stack the layout and let the page scroll. */
+@media (max-width: 980px) {
+  html, body, #root { height: auto; overflow: auto; }
+  .app-shell { height: auto; min-height: 100vh; overflow: visible; }
+  .topbar { grid-template-columns: 1fr auto; height: auto; min-height: 62px; padding: 8px 14px; gap: 8px; }
+  .topbar-actions { flex-wrap: wrap; }
+  .app-main { display: flex; flex-direction: column; height: auto; overflow: visible; padding: 10px; gap: 10px; }
+  .stage { height: auto; overflow: visible; }
+  .scene-wrap { height: auto; overflow: visible; }
+  .guide-panel { height: auto; overflow: visible; order: -1; }
+  .guide-panel > .transcript-stack { flex: 0 0 auto; min-height: 120px; max-height: 240px; }
+  .guide-panel .rtc-video-stack { max-width: 520px; width: 100%; margin-left: auto; margin-right: auto; }
+  .guide-panel .media-controls { position: static; background: none; }
+  .journey-rail, .rail { overflow-x: auto; }
+}
+
+/* Transcript bubbles keep their natural height: without this the grid stretched every bubble to fill the panel. */
+.transcript-stack { align-content: start; grid-auto-rows: max-content; }
+.transcript-line { align-self: start; }
+
+/* While a human astrologer is on the call the guide is away: the in-chapter "next" buttons wait too. */
+.app-main.astrologer-active .scene-next { opacity: .4; pointer-events: none; filter: saturate(.5); }
+.journey-item.locked[title^="Available after"] { opacity: .55; }

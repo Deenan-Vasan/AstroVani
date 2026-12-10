@@ -106,7 +106,9 @@ app.post('/api/agora/rtc-session', (_req, res) => {
 const startAgentSchema = z.object({
   channel: z.string().min(1),
   clientUid: z.number().int().positive(),
-  profile: sessionSchema.partial().optional()
+  profile: sessionSchema.partial().optional(),
+  // Set when the guide is brought back after a human astrologer's call.
+  resume: z.object({ chapter: z.string().max(40).optional(), language: z.string().max(8).optional() }).optional()
 });
 
 app.post('/api/agora/agent/start', async (req, res) => {
@@ -294,7 +296,8 @@ const handoffRequestSchema = z.object({
   profile: sessionSchema.partial().optional(),
   palmSummary: z.string().max(800).optional(),
   reason: z.string().max(300).optional(),
-  recentUserLines: z.array(z.string().max(300)).max(6).optional()
+  recentUserLines: z.array(z.string().max(300)).max(6).optional(),
+  focus: z.string().max(120).optional()
 });
 
 app.get('/api/handoff/available', (_req, res) => {
@@ -308,7 +311,7 @@ app.post('/api/handoff/request', async (req, res) => {
     const d = parsed.data;
     const result = await requestHandoff({
       userChannel: d.channel, userUid: d.clientUid, guideAgentId: d.agentId, profile: d.profile,
-      palmSummary: d.palmSummary, reason: d.reason, recentUserLines: d.recentUserLines
+      palmSummary: d.palmSummary, reason: d.reason, recentUserLines: d.recentUserLines, focus: d.focus
     });
     return res.json(result);
   } catch (error) {

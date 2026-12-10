@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createSession, extractBirthProfile, updateAgentChart, updateAgentPalm } from './api';
+import { createSession, extractBirthProfile, updateAgentChart, updateAgentPalm, type HandoffStatus } from './api';
 import { TopBar } from './components/TopBar';
 import { GuidePanel } from './components/GuidePanel';
 import { JourneyRail } from './components/JourneyRail';
 import { BirthForm } from './components/BirthForm';
 import { BirthSkyScene } from './scenes/BirthSkyScene';
-import { KundliScene } from './scenes/KundliScene';
+import { KundliScene, guidanceFocusLabel } from './scenes/KundliScene';
 import { PalmScene, type PalmLineId } from './scenes/PalmScene';
 import { CosmicThreadScene } from './scenes/CosmicThreadScene';
 import { useAgoraSession, type AgentActivityState, type TranscriptEvent, type UiSignal } from './hooks/useAgoraSession';
@@ -716,6 +716,15 @@ export default function App() {
   const [scene, setScene] = useState<SceneName>('intro');
   const [chart, setChart] = useState<ChartData>(fallbackChart);
   const [profile, setProfile] = useState<BirthProfile>();
+  // True while a human astrologer is on the call: the guide has left, so chapters are locked.
+  const [astrologerStatus, setAstrologerStatus] = useState<HandoffStatus | null>(null);
+  // Locked from the moment the astrologer joins until Jyotishi has been brought back (the guide is away in between).
+  const astrologerOnCall = astrologerStatus === 'connected' || astrologerStatus === 'ended';
+  const astrologerOnCallRef = useRef(false);
+  // Last planet whose Traditional Guidance was on screen: booking / astrologer turns name no planet
+  // and must keep showing that one instead of falling back to the general (Ganesha) guidance.
+  const lastGuidancePlanetRef = useRef<string | undefined>(undefined);
+  astrologerOnCallRef.current = astrologerOnCall;
   // The other chapters are built from the user's own birth details, so the journey rail
   // stays locked until the cosmic profile has been completed.
   const [journeyUnlocked, setJourneyUnlocked] = useState(false);
@@ -931,6 +940,10 @@ export default function App() {
   }, [appendTranscript]);
 
   const commitChapterScene = useCallback((nextScene: SceneName, reason: string) => {
+    if (astrologerOnCallRef.current) {
+      console.log('[AstroVani] Chapter change ignored while the user is with an astrologer:', nextScene);
+      return;
+    }
     // Nothing past Arrival opens before the cosmic profile exists, even if the user (or
     // the agent) says "open the Kundli" early.
     if (nextScene !== 'intro' && !chartReadyRef.current) {
@@ -983,6 +996,7 @@ export default function App() {
       if (nextScene === 'kundli') {
         kundliIntroSpokenRef.current = false;
         kundliAwaitingFirstUserTurnRef.current = true;
+        lastGuidancePlanetRef.current = undefined;
         setKundliGuidance(undefined);
       }
       if (nextScene === 'palm') {
@@ -1194,6 +1208,14 @@ export default function App() {
         if (guidance) {
           console.log('[AstroVani] Switching Kundli snapshot to Jyotishi Guidance:', guidance);
           setKundliGuidance(prev => {
+            // Booking / astrologer turns ("I can connect you with an astrologer to book this
+            // puja") mention a puja but name no planet. They must not replace the current
+            // planet's guidance with the general fallback.
+            if (guidance.planet === 'General' && /\b(astrologer|book(?:ing)?|arrange|arranged|connect(?:ing)? you|hold)\b/i.test(event.text)) {
+              if (prev?.mode === 'remedies' && prev.planet !== 'General') return prev;
+              const carried = lastGuidancePlanetRef.current;
+              if (carried) return { ...guidance, planet: carried, title: `Traditional Guidance · ${carried}` };
+            }
             // If an explicit _publish_message guidance signal just selected the
             // currently spoken remedy category, keep that selection authoritative.
             if (prev?.mode === 'remedies' && Date.now() - lastGuidanceUiSignalAtRef.current < 6000 && prev.activeKind) {
@@ -1249,7 +1271,10 @@ export default function App() {
         const topic = requestedTopic;
         const kind = requestedGuidanceKind(event.text) ?? kundliGuidanceRef.current?.activeKind ?? 'puja';
         const requestedPlanet = planetFromUserText(event.text);
-        const planet = requestedPlanet ?? (topic === 'General' ? (kundliGuidanceRef.current?.planet ?? spokenPlanetsRef.current[0]) : undefined) ?? 'General';
+        const currentGuidancePlanet = kundliGuidanceRef.current?.planet;
+        const carriedPlanet = currentGuidancePlanet && currentGuidancePlanet !== 'General' ? currentGuidancePlanet : undefined;
+        const bookingTurn = /\b(book(?:ing)?|arrange|astrologer)\b/i.test(event.text);
+        const planet = requestedPlanet ?? (topic === 'General' ? (carriedPlanet ?? spokenPlanetsRef.current[0] ?? (bookingTurn ? lastGuidancePlanetRef.current : undefined)) : undefined) ?? 'General';
         pendingGuidanceUserIntentRef.current = { kind, at: Date.now() };
         lastGuidanceUiSignalAtRef.current = Date.now();
         if (requestedPlanet) {
@@ -1833,7 +1858,13 @@ export default function App() {
 
   useEffect(() => { spokenPlanetRef.current = spokenPlanet; }, [spokenPlanet]);
   useEffect(() => { spokenPlanetsRef.current = spokenPlanets; }, [spokenPlanets]);
-  useEffect(() => { kundliGuidanceRef.current = kundliGuidance; }, [kundliGuidance]);
+  useEffect(() => {
+    kundliGuidanceRef.current = kundliGuidance;
+    console.log('[guidance] panel ->', kundliGuidance ? `${kundliGuidance.planet} | ${kundliGuidance.topic ?? '-'} | ${kundliGuidance.activeKind ?? '-'}` : 'Chart Snapshot');
+    if (kundliGuidance?.mode === 'remedies' && kundliGuidance.planet && kundliGuidance.planet !== 'General' && kundliGuidance.planet !== 'Chart') {
+      lastGuidancePlanetRef.current = kundliGuidance.planet;
+    }
+  }, [kundliGuidance]);
 
   // Safety net: keep the visual planet synchronized with the latest completed
   // Jyotishi transcript even when a provider fails to deliver _publish_message.
@@ -1895,6 +1926,11 @@ export default function App() {
       const guidance = nonPlanetSubject ? undefined : guidanceFromText(text, focus ? [focus] : spokenPlanetsRef.current);
       if (guidance) {
         setKundliGuidance(prev => {
+          if (guidance.planet === 'General' && /\b(astrologer|book(?:ing)?|arrange|arranged|connect(?:ing)? you|hold)\b/i.test(text)) {
+            if (prev?.mode === 'remedies' && prev.planet !== 'General') return prev;
+            const carried = lastGuidancePlanetRef.current;
+            if (carried) return { ...guidance, planet: carried, title: `Traditional Guidance · ${carried}` };
+          }
           const next = (prev?.mode === 'remedies' && Date.now() - lastGuidanceUiSignalAtRef.current < 6000 && prev.activeKind)
             ? { ...guidance, activeKind: prev.activeKind }
             : guidance;
@@ -1940,6 +1976,17 @@ export default function App() {
     }
   }, [agora.state, appendTranscript, scene]);
 
+  // The astrologer has left: start the guide again in the same channel, at the current chapter.
+  const resumeGuideAfterAstrologer = useCallback(async () => {
+    const newAgentId = await agora.resumeGuide(profile, { chapter: scene, language: languageRef.current });
+    // The new guide knows the chart from the profile but not the palm reading: tell it again.
+    if (newAgentId && palmResultRef.current) {
+      try { await updateAgentPalm(newAgentId, profile ?? profileProgress, palmResultRef.current); }
+      catch (error) { console.warn('[AstroVani] Could not re-brief the returning guide with the palm result', error); }
+    }
+    setAstrologerStatus(null);
+  }, [agora, profile, profileProgress, scene]);
+
   const handlePalmAnalyzed = useCallback(async (palm: PalmResult) => {
     if (scene !== 'palm') return;
     palmResultRef.current = palm;
@@ -1981,6 +2028,65 @@ export default function App() {
     }
   }, [agora.agentId, agora.speak, profile, profileProgress, scene]);
 
+  // Wherever the journey ends (End Cosmic Journey, the red button, or a dropped session),
+  // go back to Arrival and flush everything that belonged to that journey.
+  const previousAgoraStateRef = useRef(agora.state);
+  useEffect(() => {
+    const previous = previousAgoraStateRef.current;
+    previousAgoraStateRef.current = agora.state;
+    const ended = (previous === 'connected' || previous === 'connecting') && (agora.state === 'idle' || agora.state === 'error');
+    if (!ended) return;
+    console.log('[AstroVani] Journey ended; returning to Arrival with details cleared.');
+    const timers = [
+      birthSkyTransitionTimerRef, birthSkyAutoIntroTimerRef, kundliAutoIntroTimerRef, palmAutoIntroTimerRef,
+      threadAutoIntroTimerRef, chapterNavigationFallbackTimerRef, chapterNavigationHardCommitTimerRef,
+      directPlanetFallbackTimerRef, kundliGuidanceFallbackTimerRef, palmLineFallbackTimerRef
+    ];
+    for (const ref of timers) {
+      if (ref.current !== undefined) window.clearTimeout(ref.current);
+      ref.current = undefined;
+    }
+    clearPacedHighlights();
+    walkthroughGenerationRef.current += 1;
+    profileCompletedRef.current = false;
+    chartReadyRef.current = false;
+    deferredSceneRef.current = null;
+    pendingBirthSkySignalRef.current = false;
+    pendingChapterSignalRef.current = null;
+    requestedNextSceneRef.current = null;
+    chapterNavigationRequestRef.current = null;
+    directPlanetFallbackRequestRef.current = null;
+    kundliGuidanceFallbackRequestRef.current = null;
+    palmLineFallbackRequestRef.current = null;
+    birthSkyAnnouncementRef.current = false;
+    birthSkyTransitionPhraseRef.current = false;
+    birthSkyIntroSpokenRef.current = false;
+    birthSkyAutoIntroCancelledRef.current = false;
+    birthSkyUserPlanetLockRef.current = null;
+    kundliIntroSpokenRef.current = false;
+    palmIntroSpokenRef.current = false;
+    threadIntroSpokenRef.current = false;
+    kundliAwaitingFirstUserTurnRef.current = false;
+    palmResultRef.current = null;
+    lastGuidancePlanetRef.current = undefined;
+    recentUserTextsRef.current = [];
+    profileProgressRef.current = {};
+    transcriptRef.current = [];
+    lastUserTurnIndexRef.current = -1;
+    setScene('intro');
+    setProfile(undefined);
+    setProfileProgress({});
+    setChart(fallbackChart);
+    setJourneyUnlocked(false);
+    setSpokenPlanet(undefined);
+    setSpokenPlanets([]);
+    setSpokenPalmLine(undefined);
+    setKundliGuidance(undefined);
+    setAstrologerStatus(null);
+    setLoading(false);
+    setTranscript(['System: Ready. Start the Cosmic Journey to meet Jyotishi.']);
+  }, [agora.state, clearPacedHighlights]);
+
   async function startVoice() {
     profileCompletedRef.current = false;
     pendingBirthSkySignalRef.current = false;
@@ -2014,8 +2120,8 @@ export default function App() {
   return (
     <div className="app-shell">
       <TopBar scene={scene} connectionState={agora.state} />
-      <main className="app-main">
-        <JourneyRail scene={scene} onChange={handleJourneyChange} unlocked={journeyUnlocked} />
+      <main className={`app-main${astrologerOnCall ? ' astrologer-active' : ''}`}>
+        <JourneyRail scene={scene} onChange={handleJourneyChange} unlocked={journeyUnlocked} paused={astrologerOnCall} />
         <section className="stage">
           {scene === 'intro' && <BirthForm
             onStartVoice={startVoice}
@@ -2024,9 +2130,9 @@ export default function App() {
             live={agora.state === 'connected'}
             profileProgress={profileProgress}
           />}
-          {scene === 'sky' && <BirthSkyScene chart={chart} profile={profile} focusPlanet={spokenPlanet} onNext={() => setScene('kundli')} />}
-          {scene === 'kundli' && <KundliScene chart={chart} profile={profile ?? profileProgress} focusPlanets={spokenPlanets} guidance={kundliGuidance} onNext={() => setScene('palm')} />}
-          {scene === 'palm' && <PalmScene focusLine={spokenPalmLine} agoraCameraTrack={agora.localVideoTrack} onAnalyzed={handlePalmAnalyzed} onNext={() => setScene('thread')} />}
+          {scene === 'sky' && <BirthSkyScene chart={chart} profile={profile} focusPlanet={spokenPlanet} onNext={() => { if (!astrologerOnCallRef.current) setScene('kundli'); }} />}
+          {scene === 'kundli' && <KundliScene chart={chart} profile={profile ?? profileProgress} focusPlanets={spokenPlanets} guidance={kundliGuidance} onNext={() => { if (!astrologerOnCallRef.current) setScene('palm'); }} />}
+          {scene === 'palm' && <PalmScene focusLine={spokenPalmLine} agoraCameraTrack={agora.localVideoTrack} onAnalyzed={handlePalmAnalyzed} onNext={() => { if (!astrologerOnCallRef.current) setScene('thread'); }} />}
           {scene === 'thread' && <CosmicThreadScene
             chart={chart}
             profile={profile ?? profileProgress}
@@ -2052,9 +2158,12 @@ export default function App() {
           agentId={agora.agentId}
           astrologerOfferSignal={astrologerOfferSignal}
           getPalmSummary={() => palmResultRef.current?.summary}
+          getHandoffFocus={() => (scene === 'kundli' ? guidanceFocusLabel(kundliGuidanceRef.current) : undefined)}
           onDisconnect={agora.stop}
           onToggleMic={agora.toggleMic}
           onToggleCamera={agora.toggleCamera}
+          onResumeGuide={resumeGuideAfterAstrologer}
+          onHandoffStatusChange={setAstrologerStatus}
         />
       </main>
     </div>

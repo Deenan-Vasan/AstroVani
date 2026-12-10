@@ -35,6 +35,8 @@ export type HandoffRequest = {
   palmSummary?: string;
   reason?: string;
   recentUserLines?: string[];
+  /** What the user has on screen, e.g. "Ganesha Puja". */
+  focus?: string;
 };
 
 type Handoff = {
@@ -58,7 +60,7 @@ const TERMINAL: HandoffStatus[] = ['ended', 'unavailable', 'cancelled', 'failed'
 
 const HOLD_LINE = "One moment, I'm reaching out to an astrologer for you. I'm still here with you while we wait.";
 const NONE_LINE = "I'm sorry, none of our astrologers could join right now. I'm still here, and happy to keep going together.";
-const INTRO_LINE = "Your astrologer has joined. I'll step back now so the two of you can talk.";
+const INTRO_LINE = "Your astrologer has joined. I'll step back now.";
 
 function isActive(h: Handoff) { return !TERMINAL.includes(h.status); }
 
@@ -75,33 +77,67 @@ function clearTimers(h: Handoff) { for (const t of h.timers) clearTimeout(t); h.
 /** Never put an astrologer's number or a user's details in a log line. */
 function log(h: Handoff, message: string) { console.log(`[handoff ${h.id.slice(0, 8)}] ${message}`); }
 
+/** Replies that carry no information on their own ("Yes.", "Okay") and must not be passed on as the reason. */
+const FILLER = /^(?:yes|yeah|yep|yup|ok|okay|sure|no|nope|please|hello|hi|hmm|hm|thanks|thank you|go ahead|fine|alright|right|ஆம்|சரி|हाँ|हां|जी)[\s.!?]*$/i;
+
+function substantiveLines(lines?: string[]) {
+  return (lines ?? []).map(l => clean(l, 200)).filter(l => l && !FILLER.test(l));
+}
+
+/** "I want to book puja." becomes "Deenan wants to book puja and is looking for your support." */
+function describeNeed(who: string, ask: string, focus?: string) {
+  let t = ask.replace(/[.!?\s]+$/, '');
+  if (focus) {
+    // "book this puja" -> "book the Ganesha Puja"; "book puja" -> "book puja (the Ganesha Puja shown in the app)".
+    const named = t.replace(/\b(?:this|that|the)\s+(?:puja|pooja|gemstone|stone|mantra|practice|remedy|ritual)\b/i, `the ${focus}`);
+    t = named !== t ? named : (t.toLowerCase().includes(focus.toLowerCase()) ? t : `${t} (the ${focus} shown in the app)`);
+  }
+  const support = 'looking for your support';
+  let m = t.match(/^i\s+want\s+to\s+(.+)$/i);
+  if (m) return `${who} wants to ${m[1]} and is ${support}.`;
+  m = t.match(/^i(?:\s+would|'d)\s+like\s+to\s+(.+)$/i);
+  if (m) return `${who} would like to ${m[1]} and is ${support}.`;
+  m = t.match(/^i\s+need\s+to\s+(.+)$/i);
+  if (m) return `${who} needs to ${m[1]} and is ${support}.`;
+  m = t.match(/^i\s+need\s+(.+)$/i);
+  if (m) return `${who} needs ${m[1]} and is ${support}.`;
+  m = t.match(/^(?:please\s+)?(book|arrange|buy|get|schedule|perform|organi[sz]e|order)\s+(.+)$/i);
+  if (m) return `${who} wants to ${m[1].toLowerCase()} ${m[2]} and is ${support}.`;
+  return `${who} asked: ${t}. They are ${support}.`;
+}
+
 async function buildSummary(req: HandoffRequest) {
   const p = req.profile;
   const known = [p?.name, p?.date, p?.time, p?.place].every(Boolean);
   let chartLine = '';
   if (known) {
     try {
-      const c = await generateChart({ name: p!.name!, date: p!.date!, time: p!.time!, place: p!.place!, language: p!.language || 'en' });
+      const c = await generateChart({ name: p!.name!, date: p!.date!, time: p!.time!, place: p!.place! });
       chartLine = `Lagna ${c.lagna}, Moon sign ${c.moonSign}, nakshatra ${c.nakshatra}, running ${c.dasha} dasha.`;
     } catch { /* the summary still works without the chart */ }
   }
   const who = p?.name ? `${clean(p.name, 40)}` : 'A user';
   const born = known ? `Born ${clean(p!.date, 20)} at ${clean(p!.time, 12)} in ${clean(p!.place, 60)}.` : 'Birth details are not complete yet.';
-  const topic = clean(req.reason, 200) || clean(req.recentUserLines?.[req.recentUserLines.length - 1], 200);
+  // What the astrologer is told they are needed for. Bare answers such as "Yes." (the reply to
+  // the connect offer) say nothing, so the last real request is used and phrased about the person.
+  const lines = substantiveLines(req.recentUserLines);
+  const ask = clean(req.reason, 200) || lines[lines.length - 1] || '';
+  const focus = clean(req.focus, 100);
+  const need = ask ? describeNeed(who, ask, focus || undefined) : '';
   const lang = clean(p?.language, 20);
   const script = [
     'Hello, this is AstroVani.',
     `${who} is waiting for you in the app.`,
     born,
     chartLine,
-    topic ? `They said: ${topic}.` : '',
+    need,
     lang ? `Their language preference is ${lang}.` : '',
     'Can you connect now? Please press 1 on your keypad.'
   ].filter(Boolean).join(' ');
   const background = [
     `User: ${who}. ${born} ${chartLine}`,
     req.palmSummary ? `Palm reading summary: ${clean(req.palmSummary, 500)}` : '',
-    req.recentUserLines?.length ? `Recent things the user said: ${req.recentUserLines.map(l => clean(l, 200)).join(' | ')}` : ''
+    lines.length ? `Recent things the user said: ${lines.join(' | ')}` : ''
   ].filter(Boolean).join('\n');
   return { script, background };
 }
@@ -219,7 +255,7 @@ async function connected(h: Handoff) {
   // The guide only listens to the user, so it is stopped after the introduction so it cannot
   // talk over the astrologer. Wait roughly as long as the line takes to speak.
   const guide = h.req.guideAgentId;
-  if (guide) later(h, 1500 + INTRO_LINE.length * 75, () => { void stopAgoraAgent(guide).catch(() => undefined); });
+  if (guide) later(h, 800 + INTRO_LINE.length * 55, () => { void stopAgoraAgent(guide).catch(() => undefined); });
 }
 
 export function handoffAvailable() { return pstnConfigured(); }

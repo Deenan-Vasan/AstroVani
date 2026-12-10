@@ -43,7 +43,7 @@ export async function createAgoraRtcSession() {
   }>(await fetch(apiUrl('/api/agora/rtc-session'), { method: 'POST' }));
 }
 
-export async function startAgoraAgent(input: { channel: string; clientUid: number; profile?: BirthProfile }) {
+export async function startAgoraAgent(input: { channel: string; clientUid: number; profile?: BirthProfile; resume?: { chapter?: string; language?: string } }) {
   return json<{ agent_id: string; status?: string; state?: string; greeting_text?: string; greeting_sent?: boolean }>(await fetch(apiUrl('/api/agora/agent/start'), {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input)
   }));
@@ -118,7 +118,7 @@ export async function getHandoffAvailable() {
 
 export async function requestHandoff(input: {
   channel: string; clientUid: number; agentId?: string; profile?: Partial<BirthProfile>;
-  palmSummary?: string; reason?: string; recentUserLines?: string[];
+  palmSummary?: string; reason?: string; recentUserLines?: string[]; focus?: string;
 }) {
   return json<{ id: string; status: HandoffStatus }>(await fetch(apiUrl('/api/handoff/request'), {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input)
