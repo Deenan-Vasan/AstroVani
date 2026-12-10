@@ -1,109 +1,119 @@
 # AstroVani — The Cosmic Journey
 
-Voice-first prototype built with React + TypeScript + Vite, Three.js, Node.js + Express, Agora Web SDK, Agora Conversational AI, OpenAI, Murf TTS and Anam Avatar.
+A voice-first astrology experience. The user talks to **Jyotishi**, an AI Astrologer with a live avatar, who collects their
+birth details, opens a Birth Sky, Kundli, Palmistry reading and Cosmic Thread timeline as the conversation moves, and can
+hand the user to a **real human astrologer over a PSTN phone call** when the topic calls for it.
 
-## What is included in this build
+Built with React + TypeScript + Vite and Three.js (frontend), Node.js + Express + Zod (backend), Agora RTC and
+Conversational AI, OpenAI, Murf TTS, Anam Avatar, and the Agora PSTN gateway with a Vobiz SIP trunk.
 
-- App-ID-only Agora RTC (`token=null`) for projects with Primary Certificate disabled.
-- Agora Conversational AI with default ARES ASR, OpenAI LLM, Murf TTS and Anam Avatar.
-- Voice-first birth-profile collection with session-only structured extraction.
-- **Jyotishi** naming across the UI and agent prompt.
-- Final-turn-only transcript rendering. Incremental ASR/LLM fragments are buffered and only the latest completed turn is displayed.
-- Animated Birth Sky: Navagraha are revealed one-by-one, the active planet glows, its illustrative placement is explained on-screen, and the captured birth location/date/time are shown as context.
-- The agent uses the displayed illustrative chart values as its shared prototype context instead of repeatedly saying the calculation engine is in demo mode.
-- Kundli, Palmistry and Cosmic Thread scenes.
-- An **Explore** chapter that surfaces all 11 capabilities without turning the main journey into a crowded tab bar.
-- Sanitized Agora Conversational AI `/join` request logging in the backend terminal.
-- TTS and Avatar diagnostics endpoints.
+## What the app does
 
-## Run
+The journey has five chapters, all in one continuous Jyotishi session:
+
+| # | Chapter | What happens |
+|---|---|---|
+| 1 | **Arrival** | The user starts with their voice. Jyotishi collects name, date, time and place of birth naturally; details appear as they are captured. The other chapters stay locked until the profile is complete. |
+| 2 | **Birth Sky** | Animated Navagraha. Each planet is introduced in turn and glows while it is discussed. |
+| 3 | **Kundli** | North Indian chart board with Lagna, Moon sign, nakshatra and Dasha. A Traditional Guidance panel (puja, mantra, gemstone, practice) follows the conversation per planet, and doshas are assessed against the calculated chart (Mangal/Manglik, Kaal Sarp, Pitru, Guru Chandal, Shani/Sade Sati, Grahan, Nadi). A dosha that is not indicated is reported as such and gets no remedies. |
+| 4 | **Palmistry** | Camera capture with live validation, then heart, head, life and fate lines traced and explained. |
+| 5 | **Cosmic Thread** | Vimshottari Dasha timeline with career, relationships, remedies and gemstone branches the user can ask about. |
+
+Also included:
+
+- **Human astrologer handoff.** When the user asks for a person, or wants to book a puja or buy a gemstone (which the
+  app cannot do), Jyotishi offers an astrologer. After the user's consent, the backend phones an astrologer, a briefing
+  agent summarises the user and their request, the astrologer presses 1, and the call is moved into the user's session.
+  Afterwards the user can continue with Jyotishi. See [docs/astrologer-handoff.md](docs/astrologer-handoff.md).
+- **Multilingual conversation** in English, Hindi, Tamil, Telugu, Marathi and Kannada, including mixed speech such as Hinglish.
+- **Scope guard.** Jyotishi stays within astrology; booking, buying and practical details go to a human astrologer.
+- **End Cosmic Journey** (or the × button, or a dropped session) resets the whole app to Arrival: form, chart, palm,
+  guidance and transcript are cleared, because details are session-only.
+- Sanitised Agora `/join` request logging in the backend terminal, plus TTS and Avatar diagnostics endpoints.
+
+## Repository layout
+
+```
+backend/                 Express API (TypeScript, built with tsc)
+  src/server.ts            routes (session, agent control, palm, handoff, PSTN webhook)
+  src/config.ts            environment settings and CORS allow-list
+  src/startupChecks.ts     refuses to start with a bad handoff configuration
+  src/services/
+    agoraConvoAi.ts        Conversational AI start/update, Jyotishi prompt, UI-signal rules
+    languageGuide.ts       multilingual prompt rules
+    profileExtractor.ts    birth details extracted from live transcript turns
+    chartGenerator.ts      birth chart from real astronomical calculation
+    birthLocation.ts       place -> coordinates + timezone
+    palmVision.ts, palmTraits.ts   palm line analysis and wording
+    agoraPstn.ts, handoff.ts, pstnUrlCheck.ts   astrologer handoff
+frontend/                React + Vite app
+  src/App.tsx              journey orchestration, chapter lock, handoff and reset logic
+  src/hooks/useAgoraSession.ts   Agora RTC, transcripts, data-stream UI signals
+  src/scenes/              BirthSky, Kundli, Palm, CosmicThread scenes
+  src/components/          Arrival form, guide panel, journey rail, astrologer handoff card
+  src/lib/language.ts      language detection and translated chapter scripts
+  scripts/                 MediaPipe and remedy-image setup
+docs/astrologer-handoff.md   handoff: flow, env, nginx, webhook, troubleshooting
+scripts/                 verification scripts (language, chart generator, Kundli geometry)
+```
+
+## Run locally
+
+Developed on Node 22.
 
 ```bash
 cp .env.example .env
-# Fill Agora, OpenAI, Murf and Anam credentials
+# Fill in the Agora, OpenAI, Murf and Anam values (see Environment variables below).
+# The astrologer handoff also needs the PSTN values (AGORA_PSTN_AUTH, AGORA_PSTN_SIP, VOBIZ_FROM_NUMBER,
+# ASTROLOGER_NUMBERS, PSTN_WEBHOOK_SECRET, PSTN_PUBLIC_BASE_URL); without them the feature stays off
+# and the rest of the app works normally.
 npm install
 npm run dev
 ```
 
-Frontend: `http://localhost:5173`
-
-Backend health: `http://localhost:3000/api/health`
-
-TTS diagnostics: `http://localhost:3000/api/diagnostics/tts`
-
-Avatar diagnostics: `http://localhost:3000/api/diagnostics/avatar`
-
-## Deployment (Vercel frontend, EC2 backend)
-
-| | Host |
+| | URL |
 |---|---|
-| Frontend | `https://astrovaniai.agoraaidemo.in` (Vercel) |
-| Backend | `https://astrovani.agoraaidemo.in` (EC2, nginx in front of Node on :3000) |
+| Frontend | `http://localhost:5173` |
+| Backend health | `http://localhost:3000/api/health` |
+| TTS diagnostics | `http://localhost:3000/api/diagnostics/tts` |
+| Avatar diagnostics | `http://localhost:3000/api/diagnostics/avatar` |
 
-Two origins, so the app calls the API absolutely and the backend must allow the
-frontend origin in CORS. Both sides are already configured in the repo.
+`npm run dev` starts both the backend and the frontend. The frontend dev server proxies `/api` to the backend.
+The Agora project must have **Primary Certificate disabled**: RTC joins use the App ID with `token=null`, and no
+`AGORA_APP_CERTIFICATE` is needed.
 
-**Frontend (Vercel project):**
-
-- Root directory: the repository root. `vercel.json` sets the build for this npm
-  workspace: `npm run build -w frontend`, output `frontend/dist`. The `prebuild`
-  step downloads the MediaPipe hand-detector assets (~8 MB) into
-  `frontend/public`, which is why they are not committed.
-- `frontend/.env.production` is committed with
-  `VITE_API_BASE_URL=https://astrovani.agoraaidemo.in`. To change the backend
-  origin per environment, set `VITE_API_BASE_URL` in the Vercel project's
-  environment variables — no trailing slash, no `/api` suffix.
-- Add `astrovaniai.agoraaidemo.in` as a domain on the Vercel project and point the
-  DNS record at Vercel.
-
-**Backend (EC2):**
-
-- The CORS allow-list in `backend/src/config.ts` already contains
-  `https://astrovaniai.agoraaidemo.in`, `https://astrovani.agoraaidemo.in` and
-  `http://localhost:5173`, so a redeploy needs no environment change.
-  `FRONTEND_URL` **adds** further comma-separated origins — needed for Vercel
-  preview deployments, which get their own `*.vercel.app` hostnames:
-
-  ```bash
-  FRONTEND_URL=https://astrovani-git-my-branch-acme.vercel.app
-  ```
-
-  `*` allows any origin. Restart the backend after changing it.
-- nginx only needs to forward `/api` to the Node process, but raise its body limit:
-  `/api/palm/analyze` posts base64 palm images and Express accepts up to 8 MB,
-  while nginx defaults to 1 MB.
-
-  ```nginx
-  location /api/ {
-      proxy_pass http://127.0.0.1:3000;
-      proxy_http_version 1.1;
-      client_max_body_size 16m;
-  }
-  ```
-
-- Keep HTTPS on both hosts. A page served over HTTPS cannot call a plain-HTTP
-  backend, and the microphone and camera capture used by the voice journey and
-  Palmistry require a secure origin.
-
-To point a local dev server at the EC2 backend instead of a local one, set
-`VITE_API_BASE_URL=https://astrovani.agoraaidemo.in` in `frontend/.env.local`.
-
-## Live integration values
+Other commands:
 
 ```bash
-AGORA_APP_ID=
-AGORA_CUSTOMER_ID=
-AGORA_CUSTOMER_SECRET=
-OPENAI_API_KEY=
-MURF_API_KEY=
-MURF_VOICE_ID=Matthew
-ANAM_API_KEY=
-ANAM_AVATAR_ID=960f614f-ea88-47c3-9883-f02094f70874
+npm run build            # backend (tsc) then frontend (tsc -b + vite build)
+npm start                # run the built backend (node backend/dist/server.js)
+npm run verify           # language and chapter-transition checks (npm run verify:language)
+node scripts/verify-chart-generator.mjs
+node scripts/verify-kundli-houses.mjs
 ```
 
-No `AGORA_APP_CERTIFICATE` is required while Primary Certificate is disabled.
+Testing the astrologer handoff locally needs a public URL for the gateway webhook; see the handoff doc for the tunnel
+instructions. Tunnels are for local testing only.
 
-## Murf schema used in the Agora start request
+## Environment variables
+
+`.env.example` documents every variable with comments. The groups:
+
+| Group | Variables |
+|---|---|
+| App | `NODE_ENV`, `PORT` (default 3000), `FRONTEND_URL` (extra CORS origins) |
+| Agora RTC + Conversational AI | `AGORA_APP_ID`, `AGORA_CUSTOMER_ID`, `AGORA_CUSTOMER_SECRET`, `AGORA_AGENT_UID`, `AGORA_AVATAR_UID`, `AGORA_AGENT_IDLE_TIMEOUT_SECONDS`, `AGORA_ASR_LANGUAGE`, `AGORA_AGENT_GREETING`, `AGORA_GREETING_INTERRUPTIBLE`, `AGORA_FORCE_GREETING_VIA_SPEAK`, `AGORA_ENABLE_UI_TOOLS` |
+| OpenAI | `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_LLM_URL`, `OPENAI_VISION_MODEL` (palm analysis; defaults to `OPENAI_MODEL`) |
+| Murf TTS | `MURF_API_KEY`, `MURF_VOICE_ID`, `MURF_LOCALE`, `MURF_MODEL`, `MURF_RATE`, `MURF_PITCH`, `MURF_SAMPLE_RATE`, `MURF_BASE_URL`, `MURF_EXTRA_PARAMS_JSON` |
+| Anam Avatar | `ANAM_API_KEY`, `ANAM_AVATAR_ID`, `ANAM_SAMPLE_RATE`, `ANAM_QUALITY`, `ANAM_VIDEO_ENCODING`, `ANAM_EXTRA_PARAMS_JSON` |
+| Reserved, not used yet | `MOCK_MODE` (only changes a label in `/api/health` and the startup log; the chart is always calculated), `ASTROLOGY_PROVIDER`, `GEOCODING_API_KEY` |
+| Human astrologer handoff | `AGORA_PSTN_AUTH`, `AGORA_PSTN_SIP`, `VOBIZ_FROM_NUMBER`, `ASTROLOGER_NUMBERS`, `PSTN_WEBHOOK_SECRET`, `PSTN_PUBLIC_BASE_URL`, `PSTN_ENFORCE_PUBLIC_URL`, `AGORA_PSTN_REGION`, `PSTN_RING_TIMEOUT_SECONDS`, `PSTN_ACCEPT_TIMEOUT_SECONDS`, `PSTN_MAX_CALL_SECONDS` |
+
+The Anam and Murf values are read automatically: the avatar is enabled when both Anam values are set. The handoff stays
+off until its required values are set. **Never commit `.env`** (it is git-ignored) or paste its values into chats or
+issues; rotate any key that has been exposed.
+
+### Murf schema used in the Agora start request
 
 ```json
 {
@@ -112,8 +122,8 @@ No `AGORA_APP_CERTIFICATE` is required while Primary Certificate is disabled.
     "params": {
       "api_key": "<MURF_API_KEY>",
       "base_url": "wss://global.api.murf.ai/v1/speech/stream-input",
-      "voiceId": "Matthew",
-      "locale": "en-US",
+      "voiceId": "<MURF_VOICE_ID>",
+      "locale": "<MURF_LOCALE>",
       "rate": 0,
       "pitch": 0,
       "model": "FALCON",
@@ -123,7 +133,7 @@ No `AGORA_APP_CERTIFICATE` is required while Primary Certificate is disabled.
 }
 ```
 
-## Anam schema used in the Agora start request
+### Anam schema used in the Agora start request
 
 ```json
 {
@@ -132,7 +142,7 @@ No `AGORA_APP_CERTIFICATE` is required while Primary Certificate is disabled.
     "enable": true,
     "params": {
       "api_key": "<ANAM_API_KEY>",
-      "avatar_id": "960f614f-ea88-47c3-9883-f02094f70874",
+      "avatar_id": "<ANAM_AVATAR_ID>",
       "agora_uid": "10001",
       "agora_token": "",
       "sample_rate": 24000,
@@ -143,117 +153,191 @@ No `AGORA_APP_CERTIFICATE` is required while Primary Certificate is disabled.
 }
 ```
 
-## 11 capabilities
+## Deployment
 
-1. AI Cosmic Guide
-2. Kundli
-3. Horoscope Matching
-4. Muhurat / Panchang
-5. Rashifal
-6. Vastu / Feng Shui
-7. Remedies Advisor
-8. Baby Name
-9. Career & Finance
-10. Gemstones
-11. Palmistry
+Production runs on one EC2 server: nginx serves the built frontend (`frontend/dist`) and proxies `/api/` to one Node process managed by pm2.
 
-The main Journey Flow stays cinematic: Arrival → Birth Sky → Kundli → Palmistry → Cosmic Thread → Explore. The Explore chapter presents the full capability set while the conversation remains continuous through Jyotishi.
+| | Host | Served by |
+|---|---|---|
+| API and webhook | `https://<api-host>` | nginx `/api/` proxied to the backend on port 3001; everything else returns 404 |
 
-## Prototype data
+- The backend listens on `PORT=3001` on the server (3000 is used by another app there). Keep HTTPS on: the microphone and
+  camera need a secure origin.
+- `frontend/.env.production` leaves `VITE_API_BASE_URL` empty, so the browser calls `/api/...` on its own host
+  and nginx forwards it. To call a different backend origin, set `VITE_API_BASE_URL` (no trailing slash, no `/api`
+  suffix) before building.
+- The CORS allow-list in `backend/src/config.ts` already includes `http://localhost:5173` and the production hosts.
+  `FRONTEND_URL` adds more comma-separated origins (for example another test host); `*` allows any.
+- nginx must raise the request body limit for the palm upload: `client_max_body_size 16m;` in the `/api/` location
+  (nginx defaults to 1 MB; the palm image is base64, up to 8 MB in Express).
+- Run **one** backend process (pm2 fork mode). Handoff state is in memory.
 
-Birth-chart and palm outputs are still illustrative/mock data in this milestone. The Birth Sky and Kundli use one consistent mock dataset so the animation, cards and Jyotishi responses do not contradict each other. Replace the backend mock chart service with a deterministic astrology engine later without changing the experience layer.
+Deploy and verify:
 
+```bash
+cd ~/AstroVani
+git fetch origin && git checkout main && git pull
+npm ci
+npm run build -w backend && npm run build -w frontend
+pm2 restart astrovani --update-env
+pm2 status                                          # online, restart count stable
+curl -s https://<api-host>/api/handoff/available
+```
+
+Do not deploy while a human-astrologer call is in progress. The full checklist, nginx details, rollback and
+troubleshooting are in [docs/astrologer-handoff.md](docs/astrologer-handoff.md).
+
+## Astrologer handoff and the Vobiz SIP trunk
+
+The handoff places a real phone call to a human astrologer. The backend never speaks SIP: it asks the **Agora PSTN
+gateway** to dial, and the gateway reaches the phone network through a **Vobiz SIP trunk**.
+
+```
+AstroVani backend --HTTPS--> Agora PSTN gateway --SIP (UDP 5060)--> Vobiz trunk --> astrologer's phone
+                                    |
+                                    +-- call audio bridged into an Agora RTC channel
+```
+
+What comes from Vobiz, and where it goes in the server `.env`:
+
+| Item | Variable |
+|---|---|
+| SIP host, port and credentials, as one string | `AGORA_PSTN_SIP="<trunk-id>.sip.vobiz.ai:5060;transport=udp;username=<user>;password=<pass>"` |
+| Caller number rented from Vobiz, `+` format | `VOBIZ_FROM_NUMBER` |
+| Astrologer numbers, `+` format, dialled in order | `ASTROLOGER_NUMBERS` |
+
+Keep the SIP string in quotes (it contains semicolons). `AGORA_PSTN_AUTH` is a separate credential: it authorises the
+request to the Agora gateway. `PSTN_WEBHOOK_SECRET` and `PSTN_PUBLIC_BASE_URL` set where the gateway posts call events.
+
+How a call runs:
+
+1. The backend POSTs `outbound` to the gateway with the astrologer's number (`to`), your Vobiz number (`from`), the trunk
+   string (`sip`), a private briefing channel, and the webhook URL. The request blocks until the phone is answered or fails.
+2. A briefing agent reads a short summary to the astrologer and asks them to press 1.
+3. On the gateway's `dtmf_received` event with digit 1, the backend sends `rebridge`, which moves the same phone leg into the
+   user's channel. If the astrologer does not answer or declines, the next number is tried.
+4. `call_hangup` ends the handoff.
+
+On the Vobiz side, make sure of the following (check these with Vobiz):
+
+- The trunk is active and its credentials are current, and the account has enough balance.
+- It is allowed to call your astrologers' numbers (including any international or number-range rules).
+- The caller number is one Vobiz lets you present.
+
+Port 5060 is used between Agora and Vobiz, so nothing needs opening on the EC2 server for SIP. The server only needs its
+HTTPS webhook reachable (port 443).
+
+If a call fails, read the log line `[pstn] outbound -> HTTP ...`: `401` means `AGORA_PSTN_AUTH` is wrong, and a reason such
+as `Busy` or `Invalid` points at the number or the Vobiz trunk rules. If the phone rings but pressing 1 does nothing, the
+webhook is unreachable. The trunk password lets anyone place calls on your Vobiz account, so keep it only in the server
+`.env` and rotate it if it is ever exposed. Full flow, nginx and troubleshooting:
+[docs/astrologer-handoff.md](docs/astrologer-handoff.md).
+
+## Data and accuracy
+
+Nothing in the journey is mock data. The old fixed sample chart and sample palm are no longer used (`backend/src/mockData.ts`
+is kept only as unused reference).
+
+- **Birth chart.** Computed from the user's birth details on the server (`backend/src/services/chartGenerator.ts`):
+  the place is resolved to coordinates (OpenStreetMap Nominatim) and timezone (`tz-lookup`), local time is converted to
+  UTC, planetary positions come from `astronomy-engine`, converted to sidereal using a Lahiri/Chitrapaksha ayanamsha
+  approximation. Lagna, Moon sign, nakshatra, houses, retrogression and the Vimshottari Dasha (from the Moon's
+  longitude) are derived from that. The same input always gives the same chart, and different inputs give different
+  charts. If the place cannot be resolved, the app reports it instead of showing a sample chart, and no chapter opens
+  before the chart exists. The backend needs outbound internet access for the place lookup.
+- **Interpretation.** Guidance text (planets, houses, doshas, remedies, Dasha themes) is general and traditional. The
+  app presents it as traditional Vedic interpretation, not as a certified or personalised prediction.
+- **Palm.** The captured palm is analysed by an OpenAI vision model (`OPENAI_VISION_MODEL`) together with in-browser hand
+  landmarks. Each of the heart, head, life and fate lines is reported as detected, approximate or not clear, and the
+  description on screen is built on the backend so Jyotishi says what is shown. The wording of each reading is
+  traditional palmistry, not scientific fact.
+- Birth details are session-only. Nothing is written to a database, and palm images are not stored.
 
 ## Multilingual conversation
 
-Jyotishi follows the user between English, Hindi, Tamil, Telugu, Marathi and Kannada without being asked, including mixed speech such as Hinglish and Tanglish.
+Jyotishi follows the user between English, Hindi, Tamil, Telugu, Marathi and Kannada without being asked, including
+mixed speech such as Hinglish and Tanglish.
 
-- **ASR (Agora ARES):** `AGORA_ASR_LANGUAGE` is a comma-separated list of BCP-47 tags sent as `asr.language`. ARES recognises them together. Several languages mean voice-activity detection (not semantic) decides when the user has finished speaking.
-- **LLM:** the system prompt (`backend/src/services/languageGuide.ts`) tells the model to follow the user's language, mirror code-mixing, write native script, and spell numbers as words so TTS does not read digits in English.
-- **App scripts:** chapter introductions and transition sentences are translated for Hindi and Tamil (`frontend/src/lib/language.ts`); other languages use English for those lines (Marathi uses the Hindi lines). The app infers the conversation language from the script of what the user says. Chapter changes are recognised from the exact transition sentences listed in the prompt, so the prompt and `language.ts` must stay in sync (`npm run verify:language` checks this).
-- **TTS (Murf):** one voice serves the whole session. Choose a Murf voice that supports your languages (`MURF_VOICE_ID`, `MURF_LOCALE`, optional `MURF_EXTRA_PARAMS_JSON`); an English-only voice speaks Hindi and Tamil with an English accent.
-- **Translations:** Hindi and Tamil text should be reviewed by native speakers before launch. Telugu and Kannada scripted lines are not translated yet.
+- **ASR (Agora ARES):** `AGORA_ASR_LANGUAGE` is a comma-separated list of BCP-47 tags sent as `asr.language`. ARES
+  recognises them together. With several languages, voice-activity detection (not semantic) decides when the user has
+  finished speaking. Without it ARES defaults to en-US and does not recognise other languages.
+- **LLM:** the system prompt (`backend/src/services/languageGuide.ts`) tells the model to follow the user's language,
+  mirror code-mixing, write native script and spell numbers as words so TTS does not read digits in English.
+- **App scripts:** chapter introductions and transition sentences are translated for Hindi and Tamil
+  (`frontend/src/lib/language.ts`); other languages use English for those lines (Marathi uses the Hindi lines). The app
+  infers the conversation language from the script of what the user says. Chapter changes are recognised from the exact
+  transition sentences listed in the prompt, so the prompt and `language.ts` must stay in sync: run
+  `npm run verify:language` after changing either.
+- **TTS (Murf):** one voice serves the whole session. Choose a Murf voice that supports your languages
+  (`MURF_VOICE_ID`, `MURF_LOCALE`, optional `MURF_EXTRA_PARAMS_JSON`); an English-only voice speaks Hindi and Tamil with
+  an English accent.
+- **Translations:** Hindi and Tamil text should be reviewed by native speakers before launch. Telugu and Kannada
+  scripted lines are not translated yet.
 
-## Greeting and transcription reliability
+## Conversation-driven UI
 
-This build uses Agora's native `llm.greeting_message` as the only startup greeting path. Keep `AGORA_GREETING_INTERRUPTIBLE=false` and `AGORA_FORCE_GREETING_VIA_SPEAK=false` so the greeting is not interrupted or replayed by a second `/speak` request.
-
-The frontend now renders only final v2 transcription turns. It treats `turn_status: 1`, `final: true`, or `is_final: true` as completion and does not show incremental ASR/LLM fragments.
-
-
-## Conversation UX refinements
-
-- The visible transcript keeps the full session history and only appends final user/Jyotishi turns.
-- The transcript panel is independently scrollable and auto-scrolls to the newest completed turn.
-- The greeting is sent after the Anam avatar publishes (with a timed fallback) to avoid sending speech before the avatar/TTS path is ready.
-- Entering Birth Sky triggers a Jyotishi introduction that explains the Navagraha animation and asks whether the user wants a guided walkthrough.
-- When Jyotishi mentions Sun, Moon, Mars, Mercury, Jupiter, Venus, Saturn, Rahu, or Ketu, the matching body is highlighted in the Birth Sky visualization.
-
-## Conversation-driven UI orchestration
-
-This build enables Agora Conversational AI tools and gives Jyotishi the predefined `_publish_message` tool. The model publishes small semantic JSON commands through Agora Data Stream; the React client validates them against a fixed whitelist and applies the corresponding scene change or planet highlight.
-
-Supported signals include:
+Jyotishi has the predefined `_publish_message` tool. The model publishes small semantic JSON commands through the Agora
+data stream; the React client validates each against a fixed whitelist and applies the scene change, highlight or
+card. The browser never executes code from the model. Set `AGORA_ENABLE_UI_TOOLS=true` (the default in
+`.env.example`).
 
 ```json
 {"type":"ui_signal","target":"birth_sky","action":"show"}
 {"type":"ui_signal","target":"kundli","action":"show"}
 {"type":"ui_signal","target":"palmistry","action":"show"}
 {"type":"ui_signal","target":"cosmic_thread","action":"show"}
-{"type":"ui_signal","target":"explore","action":"show"}
 {"type":"ui_signal","target":"planet","action":"highlight","value":"saturn"}
+{"type":"ui_signal","target":"kundli_guidance","action":"highlight","value":"puja"}
+{"type":"ui_signal","target":"palm_line","action":"highlight","value":"life_line"}
+{"type":"ui_signal","target":"astrologer","action":"offer"}
 ```
 
-The browser never executes code from the model. Only known targets/actions/planet values are accepted. Set `AGORA_ENABLE_UI_TOOLS=true` in `.env` (enabled by default in `.env.example`).
+`kundli_guidance` values are `puja`, `mantra`, `gemstone`, `practice`; `palm_line` values are `heart_line`, `head_line`,
+`life_line`, `fate_line`; `planet` values are the nine Navagraha. The `astrologer` / `offer` signal only shows the
+consent card; the call is placed only after the user confirms.
 
-For voice-collected birth details, the frontend prepares the chart data but waits for Jyotishi's `birth_sky:show` signal before switching chapters. Typed-entry fallback still opens Birth Sky directly.
+### How it stays reliable
 
+- The greeting uses Agora's native `llm.greeting_message` as the only startup greeting. Keep
+  `AGORA_GREETING_INTERRUPTIBLE=false` and `AGORA_FORCE_GREETING_VIA_SPEAK=false` so it is not interrupted or replayed.
+- The transcript shows only final turns (`turn_status: 1`, `final: true` or `is_final: true`); incremental ASR/LLM
+  fragments are buffered. It keeps the full session history and scrolls to the newest turn.
+- Arrival → Birth Sky opens deterministically after all four birth details are captured and the chart is ready, with a
+  2.2-second local fallback if the model omits the signal. Profile fields already captured are preserved when later
+  extraction turns omit them.
+- A chapter never opens before its chart exists; early announcements are parked and replayed when the chart is ready.
+- If a model leaks `ui_signal` JSON into normal text, the frontend recovers the whitelisted signal, applies it and strips
+  it from the transcript. The request also carries an LLM stop sequence for `{"type":"ui_signal"` so such text does not
+  reach TTS.
+- During an astrologer call the chapters are locked; the guide is stopped and then rejoins at the same chapter.
 
-## UI signal reliability
-
-The voice flow uses the predefined `_publish_message` tool for semantic UI commands. The frontend logs every fully decoded Data Stream packet as `[ConvoAI datastream decoded]`, accepts a whitelisted `ui_signal` from supported content wrappers, and applies it to the React experience router.
-
-For the critical Arrival -> Birth Sky transition, a 2.2 second local safety fallback is also enabled after the birth profile becomes 4/4 complete. `_publish_message` remains the primary path; the fallback prevents the experience from getting stuck if a model turn omits the tool call or a tool packet is not delivered.
-
-### UI signal debugging
+### Debugging UI signals
 
 If a chapter does not switch, open the browser console and look for:
 
-- `[ConvoAI datastream decoded]` - every fully reconstructed Data Stream JSON packet.
-- `[ConvoAI UI signal]` - a whitelisted `_publish_message` command was recognized.
-- `[AstroVani] Applying Jyotishi UI signal:` - React applied the command.
-- `[AstroVani] No birth_sky ui_signal received in time; applying safe Birth Sky fallback.` - no usable signal arrived, so the critical Arrival -> Birth Sky transition was applied locally after the profile reached 4/4.
+- `[ConvoAI datastream decoded]` — every fully reconstructed data-stream JSON packet.
+- `[ConvoAI UI signal]` — a whitelisted `_publish_message` command was recognised.
+- `[AstroVani] Applying Jyotishi UI signal:` — React applied the command.
+- `[AstroVani] No birth_sky ui_signal received in time; applying safe Birth Sky fallback.` — no usable signal arrived, so
+  the Arrival → Birth Sky transition was applied locally.
+- `[guidance] panel -> ...` — which planet and card the Kundli guidance panel switched to (it is held on booking turns).
 
-## 2026-08-19 Birth Sky reliability fix
+## Palmistry
 
-This build hardens the Arrival -> Birth Sky transition observed in the attached console log:
-
-- preserves previously captured birth-profile fields (including name) when later extraction turns omit them;
-- derives profile completion from the merged 4-field state instead of trusting the extractor's `complete` flag;
-- opens Birth Sky deterministically after all four birth fields are captured and the session/chart request completes;
-- still supports `_publish_message` for synchronized visual intents;
-- recovers a strictly whitelisted `ui_signal` if a provider leaks the JSON into assistant transcription, executes it, and strips that JSON from the visible transcript;
-- strengthens the agent prompt so `_publish_message` JSON must never be printed/spoken.
-
-Run `npm install` before `npm run dev` or `npm run build`. The validation environment used to package this archive could not complete dependency installation within its network timeout, so a full build was not executed here.
-
-### UI signal speech-suppression fix
-
-The Conversational AI request now includes an LLM stop sequence for `{"type":"ui_signal"` so that, if a provider/model accidentally serializes `_publish_message` JSON into normal assistant text, generation stops before that control payload reaches the TTS/avatar path. Structured `_publish_message` tool calls remain enabled.
-
-The frontend also strips every valid embedded `ui_signal` object from assistant transcription before it enters visible transcript history, while still applying the recovered UI action. UI control JSON is therefore treated as control-plane data, not user-facing conversation.
-
-## Palm capture validation
-
-Palmistry uses MediaPipe Hand Landmarker in the browser to validate an open, centered, upright and steady palm before enabling capture. After capture the palm is geometrically **rectified** — a three-point affine warp maps the wrist and the outer knuckles onto fixed canonical positions — so crease search bands, the palm mask and the estimated-line templates all share one coordinate space.
+Palmistry uses MediaPipe Hand Landmarker in the browser to validate an open, centred, upright and steady palm (palm
+side facing the camera, fingers straight) before enabling capture. The palm is then geometrically **rectified**: a
+three-point affine warp maps the wrist and outer knuckles onto fixed canonical positions, so crease search bands, the
+palm mask and the estimated-line templates share one coordinate space.
 
 ### MediaPipe assets are self-hosted
 
-`npm install` is followed automatically by `npm run setup:mediapipe` (wired to `predev`/`prebuild` in `frontend/package.json`). That script copies the tasks-vision WASM out of `node_modules` into `frontend/public/mediapipe/wasm` and downloads `hand_landmarker.task` (~7.5MB) into `frontend/public/models/`. Both paths are gitignored.
+`npm install` is followed automatically by `npm run setup:mediapipe` (wired to `predev`/`prebuild` in
+`frontend/package.json`). It copies the tasks-vision WASM out of `node_modules` into
+`frontend/public/mediapipe/wasm` and downloads `hand_landmarker.task` (~7.5 MB) into `frontend/public/models/`. Both
+paths are git-ignored. The CDNs remain only as a fallback.
 
-This matters: the detector previously loaded from jsDelivr/unpkg plus `storage.googleapis.com` at runtime, and when those were blocked it failed to initialize — which silently disabled hand landmarks, palm rectification, the palm mask and the estimated-line fallback all at once, while still producing confidently-labelled crease guides. The CDNs remain as a fallback, but the app no longer depends on them.
-
-If the detector cannot load from any source, **palm capture is disabled** and the Palmistry panel shows what failed and how to fix it. Without landmarks the crease guides cannot be placed correctly, so declining to capture is preferred over drawing guesses.
+If the detector cannot load from any source, **palm capture is disabled** and the Palmistry panel says what failed:
+without landmarks the crease guides cannot be placed correctly, so declining to capture is preferred over drawing guesses.
 
 To install the assets manually:
 
@@ -261,17 +345,33 @@ To install the assets manually:
 cd frontend && npm run setup:mediapipe        # add -- --force to refresh
 ```
 
-The script ends with a verification block naming each asset:
+The script ends with a verification block; both lines must read `OK`:
 
 ```
-[setup-mediapipe] --- verification ---
 [setup-mediapipe]   WASM  OK      public/mediapipe/wasm/vision_wasm_internal.js
 [setup-mediapipe]   model OK      public/models/hand_landmarker.task
 ```
 
-Both must read `OK`. If the model line says `MISSING`, download it from the URL the script
-prints and drop it at `frontend/public/models/hand_landmarker.task` — no other step is needed.
+If the model line says `MISSING`, download it from the URL the script prints and place it at
+`frontend/public/models/hand_landmarker.task`.
 
 ### Capture diagnostics
 
-The captured palm has a **Debug** toggle that draws the detected hand skeleton, the canonical landmark anchors and the palm mask, all projected through the transform the capture actually used. It reads `no landmarks` when a capture fell back to an unrectified crop.
+The captured palm has a **Debug** toggle that draws the detected hand skeleton, the canonical landmark anchors and the
+palm mask, projected through the transform the capture actually used. It reads `no landmarks` when a capture fell back
+to an unrectified crop.
+
+## Remedy images
+
+The Kundli guidance panel draws a temple illustration by default. To use photographs, run
+`npm run setup:remedy-images -w frontend` or drop files into `frontend/public/remedies/` as described in
+`frontend/public/remedies/README.md`. The images are git-ignored because licensing is per deployment, and nothing
+breaks if they are absent.
+
+## Security
+
+- Secrets live only in `.env` (git-ignored). On the server keep it at mode `600` and do not leave `.env.bak` copies.
+- The PSTN webhook is unsigned; the long random secret in its URL is its only protection. Keep it out of logs and chats.
+- `PSTN_PUBLIC_BASE_URL` has no default, and the server refuses to start with it missing (and, in production, with a
+  tunnel, plain-http or private address).
+- Rotate any key, trunk password or webhook secret that has been exposed.
