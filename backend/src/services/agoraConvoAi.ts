@@ -1,6 +1,7 @@
 import { multilingualPromptRules } from './languageGuide.js';
 import { config } from '../config.js';
-import { rtcTokensEnabled, serverRtcToken } from './rtcTokens.js';
+import { avatarRtcToken, serverRtcToken } from './rtcTokens.js';
+import { trackAgentToken, untrackAgentToken } from './tokenRenewal.js';
 import { describeChartForPrompt, generateChart } from './chartGenerator.js';
 
 export type StartAgentInput = {
@@ -172,7 +173,14 @@ export function getTtsDiagnostics() {
 }
 
 
-function avatarConfig(channel?: string) {
+function avatarConfig(channel: string) {
+  const avatar = avatarBase();
+  if (!avatar) return undefined;
+  return { ...avatar, params: { ...avatar.params, agora_token: avatarRtcToken(channel, config.agora.avatarUid) } };
+}
+
+/** The avatar settings without a token, shared by the start request and the diagnostics page. */
+function avatarBase() {
   if (!config.anam.apiKey || !config.anam.avatarId) return undefined;
   let extras: Record<string, unknown> = {};
   if (config.anam.extraParamsJson) {
@@ -186,8 +194,6 @@ function avatarConfig(channel?: string) {
       api_key: config.anam.apiKey,
       avatar_id: config.anam.avatarId,
       agora_uid: String(config.agora.avatarUid),
-      // With a certificate the avatar gets its own short-lived token for this channel.
-      agora_token: channel && rtcTokensEnabled() ? serverRtcToken(channel, config.agora.avatarUid) : config.agora.avatarToken,
       sample_rate: config.anam.sampleRate,
       quality: config.anam.quality,
       video_encoding: config.anam.videoEncoding,
@@ -197,14 +203,14 @@ function avatarConfig(channel?: string) {
 }
 
 export function getAvatarDiagnostics() {
-  const avatar = avatarConfig();
+  const avatar = avatarBase();
   return {
     enabled: Boolean(avatar),
     vendor: avatar ? 'anam' : null,
     avatarIdConfigured: Boolean(config.anam.avatarId),
     apiKeyConfigured: Boolean(config.anam.apiKey),
     avatarRtcUid: config.agora.avatarUid,
-    avatarRtcTokenConfigured: Boolean(config.agora.avatarToken),
+    avatarRtcTokenIssuedByServer: true,
     sampleRate: config.anam.sampleRate,
     quality: config.anam.quality,
     videoEncoding: config.anam.videoEncoding,
@@ -223,6 +229,9 @@ function sanitizeStartRequest(body: Record<string, any>) {
   if (clone?.properties?.llm?.api_key) clone.properties.llm.api_key = '***configured***';
   if (clone?.properties?.tts?.params?.api_key) clone.properties.tts.params.api_key = '***configured***';
   if (clone?.properties?.avatar?.params?.api_key) clone.properties.avatar.params.api_key = '***configured***';
+  // RTC tokens are live credentials for up to 30 minutes, so they stay out of the logs.
+  if (clone?.properties?.token) clone.properties.token = '***token***';
+  if (clone?.properties?.avatar?.params?.agora_token) clone.properties.avatar.params.agora_token = '***token***';
   return clone;
 }
 
@@ -252,8 +261,7 @@ export async function startAgoraAgent(input: StartAgentInput): Promise<AgoraAgen
     name: `astrovani-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     properties: {
       channel: input.channel,
-      // A short-lived token for the agent's uid when a certificate is configured; otherwise
-      // (App-ID-only demo mode) the field is still required, so it is an empty string.
+      // A short-lived token for the agent's uid.
       token: serverRtcToken(input.channel, agentUid),
       agent_rtc_uid: String(agentUid),
       remote_rtc_uids: [String(input.clientUid)],
@@ -332,6 +340,8 @@ export async function startAgoraAgent(input: StartAgentInput): Promise<AgoraAgen
   // above is the single source of truth for the opening turn.
   // Keep what was briefed so later re-briefs (chart, palm, language) do not drop it.
   if (resume) rememberAgent(agent.agent_id, { profile: input.profile, language: input.resume?.language, resumeNote: resume.note });
+  // With tokens on, the agent's own token expires; keep it fresh for as long as the agent runs.
+  trackAgentToken(agent.agent_id, input.channel, agentUid);
   return { ...agent, greeting_text: greetingText, greeting_sent: false };
 }
 
@@ -497,8 +507,33 @@ export async function thinkAgoraAgent(agentId: string, text: string, source = 'c
   return responseText ? JSON.parse(responseText) : { success: true };
 }
 
+/**
+ * Give a RUNNING agent a fresh RTC token. Agora's update call accepts `properties.token` for exactly
+ * this; the agent stays in the channel and the conversation is not interrupted. Only the token is
+ * sent: the update endpoint overwrites `llm.params` and the system prompt when those are present,
+ * so this call must never carry them.
+ */
+export async function updateAgoraAgentToken(agentId: string, token: string) {
+  const response = await fetch(
+    `${config.agora.convoAiBaseUrl}/${config.agora.appId}/agents/${encodeURIComponent(agentId)}/update`,
+    {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: authHeader() },
+      body: JSON.stringify({ properties: { token } })
+    }
+  );
+  const responseText = await response.text();
+  if (!response.ok) {
+    const error = new Error(`Agora agent token update failed (${response.status}): ${responseText.slice(0, 300)}`);
+    (error as Error & { status?: number }).status = response.status;
+    throw error;
+  }
+  return responseText ? JSON.parse(responseText) : { success: true };
+}
+
 export async function stopAgoraAgent(agentId: string) {
   agentContexts.delete(agentId);
+  untrackAgentToken(agentId);
   const response = await fetch(
     `${config.agora.convoAiBaseUrl}/${config.agora.appId}/agents/${encodeURIComponent(agentId)}/leave`,
     {

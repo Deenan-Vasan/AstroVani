@@ -2,16 +2,12 @@ import { createRequire } from 'node:module';
 import { config } from '../config.js';
 
 /**
- * Server-issued, short-lived Agora RTC tokens.
+ * Server-issued, short-lived Agora RTC tokens. Tokens are mandatory: every join carries one for a
+ * single channel and uid, and it expires (default 30 minutes). That covers the browser, the guide
+ * agent, the avatar, the briefing agent and the phone leg. The Agora project must have its
+ * Primary Certificate enabled, and AGORA_APP_CERTIFICATE must be set, or the server will not start.
  *
- * Token authentication is on when AGORA_APP_CERTIFICATE is set (the Agora project's Primary
- * Certificate must be enabled for the same App ID). Every join then carries a token for one
- * channel and uid that expires: the browser, the guide agent, the avatar, the briefing agent
- * and the phone leg. With no certificate the app runs in App-ID-only demo mode and tokens are
- * empty strings, exactly as before.
- *
- * The `agora-token` package is loaded only when tokens are on, so demo mode needs no extra
- * install. It is a CommonJS package, hence createRequire.
+ * `agora-token` is a CommonJS package, hence createRequire.
  */
 
 type TokenLib = {
@@ -29,36 +25,37 @@ function load(): TokenLib {
   return lib;
 }
 
-export function rtcTokensEnabled() {
-  return Boolean(config.agora.appCertificate);
-}
-
-/** Fails fast at startup when tokens are on but cannot be created, instead of quietly joining without them. */
+/** Fails fast at startup when tokens cannot be created, instead of quietly joining without them. */
 export function assertRtcTokensReady() {
-  if (!rtcTokensEnabled()) return;
-  if (!config.agora.appId) throw new Error('AGORA_APP_CERTIFICATE is set but AGORA_APP_ID is empty.');
+  if (!config.agora.appId) throw new Error('AGORA_APP_ID is empty. Agora RTC tokens are mandatory, so it must be set.');
+  if (!config.agora.appCertificate) throw new Error('AGORA_APP_CERTIFICATE is empty. Agora RTC tokens are mandatory: enable the Primary Certificate for this App ID in the Agora Console and put it in the server .env.');
   try {
     load();
   } catch {
-    throw new Error('AGORA_APP_CERTIFICATE is set but the "agora-token" package is not installed. Run: npm install agora-token -w backend');
+    throw new Error('The "agora-token" package is not installed. Run: npm install agora-token -w backend');
   }
   // Prove the certificate and App ID can sign a token before the first user arrives.
   rtcToken('startup-self-test', 1, 60);
 }
 
 /**
- * A token for `uid` in `channel`, valid for `ttlSeconds` (defaults to the browser lifetime).
- * Returns '' in demo mode, which Agora accepts when the certificate is off.
+ * A token for `uid` in `channel`, valid for `ttlSeconds` from now (default: AGORA_TOKEN_TTL_SECONDS, 30 minutes).
+ * agora-token v2 takes both expiry arguments as seconds from now, so one value sets the token and its privileges.
  */
 export function rtcToken(channel: string, uid: number, ttlSeconds = config.agora.tokenTtlSeconds) {
-  if (!rtcTokensEnabled()) return '';
   const { RtcTokenBuilder, RtcRole } = load();
+  if (config.agora.tokenLog) console.log(`[token] issued uid=${uid} channel=${channel} lifetime=${ttlSeconds}s`);
   return RtcTokenBuilder.buildTokenWithUid(
     config.agora.appId, config.agora.appCertificate, channel, uid, RtcRole.PUBLISHER, ttlSeconds, ttlSeconds
   );
 }
 
-/** Longer-lived token for server-side participants (agents, avatar, phone leg) that cannot refresh in-call. */
+/** Token for a server-side participant (guide agent, briefing agent, phone leg): same 30-minute life as the browser's. */
 export function serverRtcToken(channel: string, uid: number) {
-  return rtcToken(channel, uid, config.agora.agentTokenTtlSeconds);
+  return rtcToken(channel, uid, config.agora.tokenTtlSeconds);
+}
+
+/** Token for the avatar's uid. Own lifetime setting because Agora documents no way to renew it mid-session. */
+export function avatarRtcToken(channel: string, uid: number) {
+  return rtcToken(channel, uid, config.agora.avatarTokenTtlSeconds);
 }

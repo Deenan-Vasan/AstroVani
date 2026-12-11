@@ -51,9 +51,8 @@ export async function createAgoraRtcSession() {
     channel: string;
     uid: number;
     sessionKey: string;
-    /** Short-lived RTC token; empty in App-ID-only demo mode. */
+    /** Short-lived RTC token (30 minutes); the browser renews it before it expires. */
     token: string;
-    authentication: 'app-id-only' | 'token';
     agentUid: number;
     avatarUid: number;
   }>(await fetch(apiUrl('/api/agora/rtc-session'), { method: 'POST' }));

@@ -78,15 +78,12 @@ npm run dev
 | Avatar diagnostics | `http://localhost:3000/api/diagnostics/avatar` |
 
 `npm run dev` starts both the backend and the frontend. The frontend dev server proxies `/api` to the backend.
-Agora authentication has two modes:
-
-- **Demo mode** (default): the Agora project has the Primary Certificate disabled and RTC joins use the App ID with no
-  token. Leave `AGORA_APP_CERTIFICATE` empty.
-- **Token mode**: enable the Primary Certificate for the same App ID, set `AGORA_APP_CERTIFICATE` in the server `.env`,
-  and install the token library once with `npm install agora-token -w backend`. The backend then issues a short-lived,
-  per-channel RTC token for every join (the browser, the guide agent, the avatar, the briefing agent and the phone
-  leg), and the browser renews its token through the API before it expires. The server refuses to start if a
-  certificate is set but the library is missing. See [Agora token authentication](#agora-token-authentication).
+Agora RTC tokens are mandatory. Enable the Primary Certificate for the App ID in the Agora Console, set
+`AGORA_APP_CERTIFICATE` in the server `.env`, and install the token library once with
+`npm install agora-token -w backend`. The backend then issues a short-lived, per-channel RTC token for every join (the
+browser, the guide agent, the avatar, the briefing agent and the phone leg), and tokens are renewed while a session
+runs. The server refuses to start without the certificate or the library. See
+[Agora token authentication](#agora-token-authentication).
 
 Other commands:
 
@@ -108,11 +105,11 @@ instructions. Tunnels are for local testing only.
 | Group | Variables |
 |---|---|
 | App | `NODE_ENV`, `PORT` (default 3000), `FRONTEND_URL` (extra CORS origins) |
-| Agora RTC + Conversational AI | `AGORA_APP_ID`, `AGORA_APP_CERTIFICATE`, `AGORA_TOKEN_TTL_SECONDS`, `AGORA_AGENT_TOKEN_TTL_SECONDS`, `AGORA_CUSTOMER_ID`, `AGORA_CUSTOMER_SECRET`, `AGORA_AGENT_UID`, `AGORA_AVATAR_UID`, `AGORA_AGENT_IDLE_TIMEOUT_SECONDS`, `AGORA_ASR_LANGUAGE`, `AGORA_AGENT_GREETING`, `AGORA_GREETING_INTERRUPTIBLE`, `AGORA_FORCE_GREETING_VIA_SPEAK`, `AGORA_ENABLE_UI_TOOLS` |
+| Agora RTC + Conversational AI | `AGORA_APP_ID`, `AGORA_APP_CERTIFICATE`, `AGORA_TOKEN_TTL_SECONDS`, `AGORA_TOKEN_RENEW_LEAD_SECONDS`, `AGORA_AVATAR_TOKEN_TTL_SECONDS`, `AGORA_EVENTS_WEBHOOK_SECRET`, `AGORA_CUSTOMER_ID`, `AGORA_CUSTOMER_SECRET`, `AGORA_AGENT_UID`, `AGORA_AVATAR_UID`, `AGORA_AGENT_IDLE_TIMEOUT_SECONDS`, `AGORA_ASR_LANGUAGE`, `AGORA_AGENT_GREETING`, `AGORA_GREETING_INTERRUPTIBLE`, `AGORA_FORCE_GREETING_VIA_SPEAK`, `AGORA_ENABLE_UI_TOOLS` |
 | OpenAI | `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_LLM_URL`, `OPENAI_VISION_MODEL` (palm analysis; defaults to `OPENAI_MODEL`) |
 | Murf TTS | `MURF_API_KEY`, `MURF_VOICE_ID`, `MURF_LOCALE`, `MURF_MODEL`, `MURF_RATE`, `MURF_PITCH`, `MURF_SAMPLE_RATE`, `MURF_BASE_URL`, `MURF_EXTRA_PARAMS_JSON` |
 | Anam Avatar | `ANAM_API_KEY`, `ANAM_AVATAR_ID`, `ANAM_SAMPLE_RATE`, `ANAM_QUALITY`, `ANAM_VIDEO_ENCODING`, `ANAM_EXTRA_PARAMS_JSON` |
-| Reserved, not used yet | `MOCK_MODE` (only changes a label in `/api/health` and the startup log; the chart is always calculated), `ASTROLOGY_PROVIDER`, `GEOCODING_API_KEY` |
+| Reserved, not used yet | `MOCK_MODE` (only changes a label in `/api/health` and the startup log; the chart is always calculated) |
 | Human astrologer handoff | `AGORA_PSTN_AUTH`, `AGORA_PSTN_SIP`, `VOBIZ_FROM_NUMBER`, `ASTROLOGER_NUMBERS`, `PSTN_WEBHOOK_SECRET`, `PSTN_PUBLIC_BASE_URL`, `RATE_SESSIONS_PER_IP_PER_HOUR`, `RATE_HANDOFF_PER_SESSION_PER_HOUR`, `RATE_HANDOFF_PER_IP_PER_HOUR`, `RATE_HANDOFF_GLOBAL_PER_HOUR`, `AGORA_PSTN_REGION`, `PSTN_RING_TIMEOUT_SECONDS`, `PSTN_ACCEPT_TIMEOUT_SECONDS`, `PSTN_MAX_CALL_SECONDS` |
 
 The Anam and Murf values are read automatically: the avatar is enabled when both Anam values are set. The handoff stays
@@ -241,18 +238,20 @@ webhook is unreachable. The trunk password lets anyone place calls on your Vobiz
 
 ## Agora token authentication
 
-With `AGORA_APP_CERTIFICATE` set, every Agora join uses a server-issued token for one channel and uid:
+Every Agora join uses a server-issued token for one channel and uid:
 
-| Who joins | Token | Lifetime |
+Every token lasts 30 minutes (`AGORA_TOKEN_TTL_SECONDS`, default 1800) and is renewed without ending the session:
+
+| Who joins | Token | How it is renewed |
 |---|---|---|
-| The user's browser | Returned by `POST /api/agora/rtc-session`; renewed with `POST /api/agora/rtc-token` | `AGORA_TOKEN_TTL_SECONDS` (default 1 hour) |
-| Guide agent and avatar | Created when the agent starts | `AGORA_AGENT_TOKEN_TTL_SECONDS` (default 2 hours) |
-| Briefing agent and the phone leg | Created for the private briefing channel and, on `rebridge`, for the user's channel | Same as above |
+| The user's browser | Returned by `POST /api/agora/rtc-session` | The Web SDK fires `token-privilege-will-expire` about 30 s before expiry; the page fetches a new token from `POST /api/agora/rtc-token` (retrying on failure) and calls `client.renewToken`, so audio and video keep running. |
+| Guide agent | Created when the agent starts | The server tracks each running agent and, `AGORA_TOKEN_RENEW_LEAD_SECONDS` (default 5 min) before expiry, sends Agora's Update-agent call with only `properties.token`. The agent stays in the channel. Agora's `104 agent expire` notification, if you point it at `POST /api/agora/events/<AGORA_EVENTS_WEBHOOK_SECRET>`, triggers the same renewal. |
+| Avatar | Created with the agent (`AGORA_AVATAR_TOKEN_TTL_SECONDS`, default 30 min) | **No renewal route is documented by Agora for the avatar.** Whether the agent's token update also covers it must be confirmed with a live test (see docs). |
+| Briefing agent and the phone leg | Created for the private briefing channel and, on `rebridge`, for the user's channel | Not renewed. The briefing lasts about a minute, and the phone call is capped at `PSTN_MAX_CALL_SECONDS` (default 30 min), which must not exceed the token lifetime (the server warns at startup if it does). |
 
 The browser sends the session secret it received with the session (`X-Session-Key`) to renew, and renewal is rate
-limited. If the certificate is unset the app runs in demo mode as before. To switch modes, enable or disable the
-Primary Certificate in the Agora Console for the App ID **and** set or clear `AGORA_APP_CERTIFICATE`: a project with the
-certificate enabled rejects joins that carry no token.
+limited. There is no token-less mode: the Primary Certificate must be enabled for the App ID, and in the Agora Console
+App ID-only authentication should be turned off so that joins without a token are refused.
 
 ## Data and accuracy
 
@@ -397,7 +396,7 @@ breaks if they are absent.
   `https://` `PSTN_PUBLIC_BASE_URL` (there is no default). Requests need a server-issued session secret
   (`X-Session-Key`) and are rate limited per session, per IP and globally. See
   [docs/astrologer-handoff.md](docs/astrologer-handoff.md#access-control-and-rate-limits).
-- **RTC authentication.** In demo mode (no `AGORA_APP_CERTIFICATE`) joins use the App ID with no token, which suits a
-  demo. For anything exposed to untrusted traffic, run token mode, where the server issues short-lived tokens.
+- **RTC authentication.** Every join needs a server-issued, 30-minute token, and the server will not start without
+  `AGORA_APP_CERTIFICATE`.
 - The Primary Certificate is a secret: keep it only in the server `.env`, never in the frontend or the repository.
 - Rotate any key, trunk password or webhook secret that has been exposed.

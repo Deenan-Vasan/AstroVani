@@ -408,16 +408,35 @@ export function useAgoraSession(
       client.on('stream-message', (_uid, data) => handleDataStream(data));
 
       // Server-issued tokens expire. Ask the backend for a fresh one before that happens (and
-      // again if it already did), so a long session is not dropped. Demo mode has no token.
-      if (rtc.token) {
-        const renew = () => renewRtcToken(rtc.channel, rtc.uid)
-          .then(({ token }) => client.renewToken(token))
-          .catch(error => console.warn('[Agora RTC] token renewal failed:', error));
-        client.on('token-privilege-will-expire', renew);
-        client.on('token-privilege-did-expire', renew);
-      }
-
-      await client.join(rtc.appId, rtc.channel, rtc.token || null, rtc.uid);
+      // again if it already did), so a long session is not dropped.
+      // The token is mandatory. An empty one means the server is not configured for tokens, and
+      // joining without it would be refused by Agora anyway.
+      if (!rtc.token) throw new Error('The server did not return an Agora token. Check AGORA_APP_CERTIFICATE on the backend.');
+      // Fires about 30 seconds before the token runs out. renewToken swaps the token on the live
+      // connection, so audio and video keep flowing. A failed fetch is retried a few times
+      // inside that window; the did-expire event below is the last chance.
+      let renewing = false;
+      const renew = async () => {
+        if (renewing) return;
+        renewing = true;
+        try {
+          for (let attempt = 1; attempt <= 4; attempt += 1) {
+            try {
+              const { token } = await renewRtcToken(rtc.channel, rtc.uid);
+              await client.renewToken(token);
+              return;
+            } catch (error) {
+              console.warn(`[Agora RTC] token renewal attempt ${attempt} failed:`, error);
+              await new Promise(resolve => setTimeout(resolve, attempt * 2000));
+            }
+          }
+        } finally {
+          renewing = false;
+        }
+      };
+      client.on('token-privilege-will-expire', () => { void renew(); });
+      client.on('token-privilege-did-expire', () => { void renew(); });
+      await client.join(rtc.appId, rtc.channel, rtc.token, rtc.uid);
       // Palmistry captures its frames from this same camera source rather than opening a
       // competing getUserMedia session, so the encoder profile also sets the ceiling on
       // palm-crease detail. 1080p_2 asks getUserMedia for 1920x1080 at 30fps, which is
