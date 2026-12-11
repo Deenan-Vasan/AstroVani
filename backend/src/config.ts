@@ -75,14 +75,21 @@ export const config = {
     convoAiBaseUrl: process.env.AGORA_CONVO_AI_BASE_URL || 'https://api.agora.io/api/conversational-ai-agent/v2/projects',
     agentUid: numberEnv('AGORA_AGENT_UID', 10000),
     avatarUid: numberEnv('AGORA_AVATAR_UID', 10001),
-    avatarToken: (process.env.AGORA_AVATAR_TOKEN || '').trim(),
-    // Primary Certificate for the App ID. When set, the server issues short-lived RTC tokens
-    // for every join (see services/rtcTokens.ts). Leave empty for App-ID-only demo mode.
+    // Primary Certificate for the App ID. Required: the server issues a short-lived RTC token for
+    // every join (see services/rtcTokens.ts) and will not start without it.
     appCertificate: (process.env.AGORA_APP_CERTIFICATE || '').trim(),
-    // Browser token lifetime; the browser renews it through the API before it expires.
-    tokenTtlSeconds: numberEnv('AGORA_TOKEN_TTL_SECONDS', 3600),
-    // Agents, avatar and the phone leg cannot renew in-call, so they get a longer lifetime.
-    agentTokenTtlSeconds: numberEnv('AGORA_AGENT_TOKEN_TTL_SECONDS', 7200),
+    // Lifetime of every RTC token the server issues (browser, guide agent, avatar, briefing agent
+    // and phone leg): 30 minutes. Agora needs at least a minute; shorter values are for testing renewal.
+    tokenTtlSeconds: Math.max(60, numberEnv('AGORA_TOKEN_TTL_SECONDS', 1800)),
+    // The avatar's token has no documented renewal route, so it can be given its own lifetime.
+    // Defaults to the same 30 minutes (see docs/astrologer-handoff.md, "Token renewal").
+    avatarTokenTtlSeconds: Math.max(60, numberEnv('AGORA_AVATAR_TOKEN_TTL_SECONDS', numberEnv('AGORA_TOKEN_TTL_SECONDS', 1800))),
+    // How long before expiry the server renews a running agent's token on its own.
+    tokenRenewLeadSeconds: numberEnv('AGORA_TOKEN_RENEW_LEAD_SECONDS', 300),
+    // Set AGORA_TOKEN_LOG=true while testing to log who each token was issued for (never the token itself).
+    tokenLog: boolEnv('AGORA_TOKEN_LOG', false),
+    // Optional: path secret for Agora's "104 agent expire" notification (Console > Notifications).
+    eventsWebhookSecret: (process.env.AGORA_EVENTS_WEBHOOK_SECRET || '').trim(),
     agentIdleTimeoutSeconds: numberEnv('AGORA_AGENT_IDLE_TIMEOUT_SECONDS', 120),
     // ARES takes ONE comma-separated string of BCP-47 tags in asr.language (required; it
     // otherwise falls back to en-US, which is why Tamil speech went unrecognised). More than one

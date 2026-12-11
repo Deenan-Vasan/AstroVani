@@ -106,13 +106,20 @@ There are no user accounts, so a phone call is protected by a server-issued sess
 This limits abuse of a public demo; it is not user authentication. Add real sign-in before exposing the handoff to
 untrusted traffic at scale.
 
-## RTC tokens (token mode)
+## RTC tokens
 
-When `AGORA_APP_CERTIFICATE` is set, the phone call is token-protected end to end: the outbound request carries a
+The phone call is token-protected end to end: the outbound request carries a
 token for the briefing channel and the phone leg's uid, and `rebridge` carries a token for the user's channel and the
-astrologer's uid (without a certificate it sends the App ID as a placeholder, as before). The briefing agent and
-guide agent each get a token for their own channel. The Primary Certificate must be enabled for the same App ID, and
+astrologer's uid. The briefing agent and
+guide agent each get a token for their own channel. All tokens last 30 minutes. The phone leg's token is never renewed, so `PSTN_MAX_CALL_SECONDS` must stay at or below `AGORA_TOKEN_TTL_SECONDS` (the server logs a warning at startup if not). The Primary Certificate must be enabled for the same App ID, and
 `npm install agora-token -w backend` must have been run. See the README section "Agora token authentication".
+
+### Token renewal
+
+- **Browser:** renewed in the page on the Web SDK `token-privilege-will-expire` event.
+- **Guide agent:** renewed by the server with a token-only Update-agent call, on a timer before expiry and when Agora sends the `104 agent expire` notification (optional; set `AGORA_EVENTS_WEBHOOK_SECRET` and use `https://<api-host>/api/agora/events/<secret>` as the notification URL for Conversational AI events in the Agora Console).
+- **Avatar:** Agora's documentation shows no renewal for the avatar's token. To check whether the agent update covers it, start a session with `AGORA_TOKEN_TTL_SECONDS=120` and watch whether the avatar video is still there after 3 minutes. If it drops, raise `AGORA_AVATAR_TOKEN_TTL_SECONDS` to cover your longest session.
+- Logs show `[token] agent … token renewed` each time; tokens themselves are never logged.
 
 ## nginx and webhook setup (production)
 

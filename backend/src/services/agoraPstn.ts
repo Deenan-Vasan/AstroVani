@@ -79,8 +79,7 @@ export function pstnOutbound(input: { to: string; channel: string; uid: number }
     action: 'outbound',
     channel: input.channel,
     uid: String(input.uid),
-    // A short-lived token for the phone leg's uid when a certificate is configured; empty in
-    // App-ID-only demo mode.
+    // A short-lived token for the phone leg's uid.
     token: serverRtcToken(input.channel, input.uid),
     // "false" connects straight into the channel. The briefing agent does the asking.
     prompt: 'false',
@@ -104,10 +103,8 @@ export function pstnRebridge(input: {
     callid: input.callid,
     channel: input.channel,
     uid: String(input.uid),
-    // The gateway rejects an empty token on rebridge ("token, channel, and uid required").
-    // With a certificate this is a real short-lived token for the user's channel. In demo mode
-    // the value is not verified, so the App ID serves as a non-empty placeholder.
-    token: serverRtcToken(input.channel, input.uid) || config.agora.appId,
+    // A short-lived token for the astrologer's uid in the user's channel.
+    token: serverRtcToken(input.channel, input.uid),
     current_channel: input.currentChannel,
     current_uid: String(input.currentUid),
     webhook_url: pstnWebhookUrl(),

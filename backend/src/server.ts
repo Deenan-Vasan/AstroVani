@@ -9,9 +9,10 @@ import { makeChannelName, makeRtcUid } from './services/agoraRtcSession.js';
 import { getAvatarDiagnostics, getTtsDiagnostics, speakAgoraAgent, startAgoraAgent, stopAgoraAgent, thinkAgoraAgent, updateAgoraAgentChart, updateAgoraAgentLanguage, updateAgoraAgentPalm } from './services/agoraConvoAi.js';
 import { extractBirthProfile } from './services/profileExtractor.js';
 import { analyzePalmWithVision } from './services/palmVision.js';
+import { eventsSecretMatches, handleAgoraEvent } from './services/tokenRenewal.js';
 import { HandoffError, cancelHandoff, getHandoff, handleGatewayEvent, handoffAvailable, handoffOwner, requestHandoff, webhookSecretMatches } from './services/handoff.js';
 import { pstnSetupProblems } from './services/agoraPstn.js';
-import { assertRtcTokensReady, rtcToken, rtcTokensEnabled } from './services/rtcTokens.js';
+import { assertRtcTokensReady, rtcToken } from './services/rtcTokens.js';
 import { RateLimiter, issueSession, rememberSessionAgent, sessionKeyValid, sessionOwnsAgent } from './services/security.js';
 
 const app = express();
@@ -116,11 +117,9 @@ app.post('/api/agora/rtc-session', (req, res) => {
       channel,
       uid,
       sessionKey,
-      // Empty in App-ID-only demo mode.
       token: rtcToken(channel, uid),
       agentUid: config.agora.agentUid,
-      avatarUid: config.agora.avatarUid,
-      authentication: rtcTokensEnabled() ? 'token' : 'app-id-only'
+      avatarUid: config.agora.avatarUid
     });
   } catch (error) {
     return res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to create Agora RTC session.' });
@@ -403,6 +402,21 @@ app.post('/api/handoff/:id/cancel', async (req, res) => {
 });
 
 /**
+ * Agora Conversational AI notifications (Console > project > Notifications, product Conversational AI).
+ * Event 104 means an agent's token is about to expire; the server answers by giving it a new one.
+ * The agent timer in services/tokenRenewal.ts does the same without this, so this is optional:
+ * it only runs when AGORA_EVENTS_WEBHOOK_SECRET is set and appears in the callback URL.
+ */
+app.post('/api/agora/events/:secret', (req, res) => {
+  if (!eventsSecretMatches(String(req.params.secret))) return res.status(404).json({ error: 'Not found' });
+  // Agora wants a quick 200; the renewal itself runs after the reply.
+  res.json({ ok: true });
+  void handleAgoraEvent(req.body ?? {}).catch(error =>
+    console.error('Agora event handling failed:', error instanceof Error ? error.message : error));
+});
+
+
+/**
  * Gateway lifecycle events. The gateway does not sign outbound webhooks, so the URL itself
  * carries a long random secret (PSTN_WEBHOOK_SECRET) and events are only honoured for a
  * call that a handoff here created. It must answer fast: the gateway gives up after 5 s
@@ -425,7 +439,10 @@ assertRtcTokensReady();
 
 app.listen(config.port, () => {
   console.log(`AstroVani API running on http://localhost:${config.port}`);
-  console.log(rtcTokensEnabled() ? '[startup] RTC token authentication is on.' : '[startup] RTC token authentication is off (App-ID-only demo mode).');
+  console.log(`[startup] RTC tokens are mandatory and on (tokens last ${config.agora.tokenTtlSeconds}s; running agents are renewed ${Math.min(config.agora.tokenRenewLeadSeconds, Math.floor(config.agora.tokenTtlSeconds / 4))}s before expiry${config.agora.eventsWebhookSecret ? ', 104 callback on' : ''}).`);
+  if (config.pstn.maxCallSeconds > config.agora.tokenTtlSeconds) {
+    console.warn(`[startup] PSTN_MAX_CALL_SECONDS (${config.pstn.maxCallSeconds}) is longer than the token lifetime (${config.agora.tokenTtlSeconds}s). The phone leg's token cannot be renewed, so a call that long would be cut at ${config.agora.tokenTtlSeconds}s.`);
+  }
   const handoffProblems = pstnSetupProblems();
   console.log(handoffProblems.length === 0
     ? '[startup] Astrologer handoff is on.'
