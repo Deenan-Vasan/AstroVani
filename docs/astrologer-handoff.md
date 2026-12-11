@@ -70,16 +70,49 @@ All go in the server `.env` (never in git). See `.env.example`.
 | `VOBIZ_FROM_NUMBER` | yes | Caller number shown to the astrologer, `+` format |
 | `ASTROLOGER_NUMBERS` | yes | Comma-separated, `+` format, tried in order |
 | `PSTN_WEBHOOK_SECRET` | yes | At least 16 random characters: `openssl rand -hex 24` |
-| `PSTN_PUBLIC_BASE_URL` | yes | Public https origin, no path, for example `https://your-domain.example`. Always set it explicitly |
+| `PSTN_PUBLIC_BASE_URL` | yes | Public https origin, no path, for example `https://your-domain.example`. **No default**: the handoff stays off until it is set to a valid https URL |
+| `RATE_SESSIONS_PER_IP_PER_HOUR` | no | Default 30 |
+| `RATE_HANDOFF_PER_SESSION_PER_HOUR` | no | Default 3 |
+| `RATE_HANDOFF_PER_IP_PER_HOUR` | no | Default 5 |
+| `RATE_HANDOFF_GLOBAL_PER_HOUR` | no | Default 20 |
 | `AGORA_PSTN_REGION` | no | Default `AREA_CODE_AS` |
 | `AGORA_PSTN_ENDPOINT` | no | Default `https://sipcm.agora.io/v1/api/pstn` |
 | `PSTN_RING_TIMEOUT_SECONDS` | no | Default 40 |
 | `PSTN_ACCEPT_TIMEOUT_SECONDS` | no | Default 90 |
 | `PSTN_MAX_CALL_SECONDS` | no | Default 1800 |
 
-The feature stays **off** until every required value except `PSTN_PUBLIC_BASE_URL` is set. Make sure
-`PSTN_PUBLIC_BASE_URL` points at your public HTTPS address, not a tunnel. `.env` changes need a backend restart:
-`pm2 restart astrovani --update-env`.
+The feature stays **off** until every required value is set, including a valid `https://` origin in
+`PSTN_PUBLIC_BASE_URL` (a missing, `http://`, malformed or path-bearing value keeps it off). At startup the log says
+either `[startup] Astrologer handoff is on.` or `[startup] Astrologer handoff is off: <what is missing>.`
+`.env` changes need a backend restart: `pm2 restart astrovani --update-env`.
+
+## Access control and rate limits
+
+There are no user accounts, so a phone call is protected by a server-issued session secret plus limits:
+
+- `POST /api/agora/rtc-session` issues a random secret bound to that session's channel and uid. The browser
+  sends it back as the `X-Session-Key` header.
+- `POST /api/agora/agent/start` and `POST /api/handoff/request` return **401** without a valid secret for that
+  channel and uid. A handoff is also refused unless the guide agent named in the request was started by the same
+  session.
+- `GET /api/handoff/:id` and `POST /api/handoff/:id/cancel` only work for the session the handoff belongs to
+  (otherwise 404).
+- Rate limits return **429** with a `Retry-After` header: new sessions per IP, and handoff requests per session,
+  per IP and globally (the `RATE_*` variables above). Only one handoff can be active per session, and no more than
+  one per astrologer number overall.
+- The per-IP limits use the address nginx forwards (`X-Forwarded-For`, one proxy hop trusted), so nginx must set it.
+- Secrets and counters are in memory. After a backend restart, open sessions get 401 and the user starts again.
+
+This limits abuse of a public demo; it is not user authentication. Add real sign-in before exposing the handoff to
+untrusted traffic at scale.
+
+## RTC tokens (token mode)
+
+When `AGORA_APP_CERTIFICATE` is set, the phone call is token-protected end to end: the outbound request carries a
+token for the briefing channel and the phone leg's uid, and `rebridge` carries a token for the user's channel and the
+astrologer's uid (without a certificate it sends the App ID as a placeholder, as before). The briefing agent and
+guide agent each get a token for their own channel. The Primary Certificate must be enabled for the same App ID, and
+`npm install agora-token -w backend` must have been run. See the README section "Agora token authentication".
 
 ## nginx and webhook setup (production)
 
@@ -148,6 +181,8 @@ Do not deploy during a live handoff. To roll back: `git checkout <noted commit>`
 | Phone never rings | Read the gateway's `outbound` response in the logs for the reason; check trunk credentials and numbers |
 | Rings, pressing 1 does nothing | `dtmf_received` is not arriving: the webhook is unreachable (run the curl above, check the nginx block and port 443) |
 | Briefing does not name the item | The summary uses the user's last request and the item on the Kundli guidance panel (`focus` sent by the frontend) |
+| 401 "Session expired" on a handoff | The backend restarted or the session is older than 6 hours: start the journey again |
+| 429 on a handoff or session | A rate limit was hit: wait for `Retry-After` or raise the `RATE_*` value |
 | Cancel does not stop a ringing call | Known limit: `outbound` blocks until answered, so a ringing call ends at the ring timeout |
 
 ## Known limits

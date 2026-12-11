@@ -76,6 +76,13 @@ export const config = {
     agentUid: numberEnv('AGORA_AGENT_UID', 10000),
     avatarUid: numberEnv('AGORA_AVATAR_UID', 10001),
     avatarToken: (process.env.AGORA_AVATAR_TOKEN || '').trim(),
+    // Primary Certificate for the App ID. When set, the server issues short-lived RTC tokens
+    // for every join (see services/rtcTokens.ts). Leave empty for App-ID-only demo mode.
+    appCertificate: (process.env.AGORA_APP_CERTIFICATE || '').trim(),
+    // Browser token lifetime; the browser renews it through the API before it expires.
+    tokenTtlSeconds: numberEnv('AGORA_TOKEN_TTL_SECONDS', 3600),
+    // Agents, avatar and the phone leg cannot renew in-call, so they get a longer lifetime.
+    agentTokenTtlSeconds: numberEnv('AGORA_AGENT_TOKEN_TTL_SECONDS', 7200),
     agentIdleTimeoutSeconds: numberEnv('AGORA_AGENT_IDLE_TIMEOUT_SECONDS', 120),
     // ARES takes ONE comma-separated string of BCP-47 tags in asr.language (required; it
     // otherwise falls back to en-US, which is why Tamil speech went unrecognised). More than one
@@ -101,10 +108,19 @@ export const config = {
     webhookSecret: (process.env.PSTN_WEBHOOK_SECRET || '').trim(),
     // Public origin the gateway can reach. The webhook is POSTed to
     // {publicBaseUrl}/api/pstn/webhook/{secret}.
-    publicBaseUrl: (process.env.PSTN_PUBLIC_BASE_URL || 'https://astrovani.agoraaidemo.in').trim().replace(/\/+$/, ''),
+    // No default on purpose: the handoff stays off until an explicit https URL is set, so a
+    // forgotten value can never send calls or webhooks to someone else's domain.
+    publicBaseUrl: (process.env.PSTN_PUBLIC_BASE_URL || '').trim().replace(/\/+$/, ''),
     ringTimeoutSeconds: numberEnv('PSTN_RING_TIMEOUT_SECONDS', 40),
     acceptTimeoutSeconds: numberEnv('PSTN_ACCEPT_TIMEOUT_SECONDS', 90),
     maxCallSeconds: numberEnv('PSTN_MAX_CALL_SECONDS', 1800)
+  },
+  // Abuse limits for the endpoints that cost money (agent start, phone handoff).
+  security: {
+    sessionsPerIpPerHour: numberEnv('RATE_SESSIONS_PER_IP_PER_HOUR', 30),
+    handoffPerSessionPerHour: numberEnv('RATE_HANDOFF_PER_SESSION_PER_HOUR', 3),
+    handoffPerIpPerHour: numberEnv('RATE_HANDOFF_PER_IP_PER_HOUR', 5),
+    handoffGlobalPerHour: numberEnv('RATE_HANDOFF_GLOBAL_PER_HOUR', 20)
   },
   openai: {
     apiKey: (process.env.OPENAI_API_KEY || '').trim(),

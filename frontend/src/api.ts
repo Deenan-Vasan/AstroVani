@@ -14,6 +14,19 @@ function apiUrl(path: string) {
   return `${API_BASE_URL}${path}`;
 }
 
+/**
+ * Secrets the backend issued with each RTC session. They are sent back on the calls that cost
+ * money (starting the agent, requesting an astrologer) so only the session that created a
+ * channel can use it. Kept in memory only.
+ */
+const sessionKeys = new Map<string, string>();
+const handoffChannels = new Map<string, string>();
+
+function keyHeaders(channel: string | undefined): Record<string, string> {
+  const key = channel ? sessionKeys.get(channel) : undefined;
+  return key ? { 'X-Session-Key': key } : {};
+}
+
 async function json<T>(response: Response): Promise<T> {
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error((body as { error?: string }).error || `Request failed (${response.status})`);
@@ -33,19 +46,24 @@ export async function extractBirthProfile(transcript: string[], current: Partial
 }
 
 export async function createAgoraRtcSession() {
-  return json<{
+  const session = await json<{
     appId: string;
     channel: string;
     uid: number;
-    authentication: 'app-id-only';
+    sessionKey: string;
+    /** Short-lived RTC token; empty in App-ID-only demo mode. */
+    token: string;
+    authentication: 'app-id-only' | 'token';
     agentUid: number;
     avatarUid: number;
   }>(await fetch(apiUrl('/api/agora/rtc-session'), { method: 'POST' }));
+  sessionKeys.set(session.channel, session.sessionKey);
+  return session;
 }
 
 export async function startAgoraAgent(input: { channel: string; clientUid: number; profile?: BirthProfile; resume?: { chapter?: string; language?: string } }) {
   return json<{ agent_id: string; status?: string; state?: string; greeting_text?: string; greeting_sent?: boolean }>(await fetch(apiUrl('/api/agora/agent/start'), {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input)
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...keyHeaders(input.channel) }, body: JSON.stringify(input)
   }));
 }
 
@@ -110,6 +128,13 @@ export async function analyzePalm(
   }));
 }
 
+/** A fresh RTC token for the live session, so the browser stays connected past the token lifetime. */
+export async function renewRtcToken(channel: string, uid: number) {
+  return json<{ token: string }>(await fetch(apiUrl('/api/agora/rtc-token'), {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...keyHeaders(channel) }, body: JSON.stringify({ channel, uid })
+  }));
+}
+
 export type HandoffStatus = 'calling' | 'briefing' | 'connecting' | 'connected' | 'ended' | 'unavailable' | 'cancelled' | 'failed';
 
 export async function getHandoffAvailable() {
@@ -120,15 +145,17 @@ export async function requestHandoff(input: {
   channel: string; clientUid: number; agentId?: string; profile?: Partial<BirthProfile>;
   palmSummary?: string; reason?: string; recentUserLines?: string[]; focus?: string;
 }) {
-  return json<{ id: string; status: HandoffStatus }>(await fetch(apiUrl('/api/handoff/request'), {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input)
+  const result = await json<{ id: string; status: HandoffStatus }>(await fetch(apiUrl('/api/handoff/request'), {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...keyHeaders(input.channel) }, body: JSON.stringify(input)
   }));
+  handoffChannels.set(result.id, input.channel);
+  return result;
 }
 
 export async function getHandoffStatus(id: string) {
-  return json<{ id: string; status: HandoffStatus; message: string }>(await fetch(apiUrl(`/api/handoff/${encodeURIComponent(id)}`)));
+  return json<{ id: string; status: HandoffStatus; message: string }>(await fetch(apiUrl(`/api/handoff/${encodeURIComponent(id)}`), { headers: keyHeaders(handoffChannels.get(id)) }));
 }
 
 export async function cancelHandoff(id: string) {
-  return json<{ success: boolean }>(await fetch(apiUrl(`/api/handoff/${encodeURIComponent(id)}/cancel`), { method: 'POST' }));
+  return json<{ success: boolean }>(await fetch(apiUrl(`/api/handoff/${encodeURIComponent(id)}/cancel`), { method: 'POST', headers: keyHeaders(handoffChannels.get(id)) }));
 }

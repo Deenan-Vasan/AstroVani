@@ -284,6 +284,11 @@ export class HandoffError extends Error {
   constructor(public httpStatus: number, message: string) { super(message); }
 }
 
+/** The user channel a handoff belongs to, so callers can be checked against their own session. */
+export function handoffOwner(id: string) {
+  return handoffs.get(id)?.req.userChannel ?? null;
+}
+
 export function getHandoff(id: string) {
   const h = handoffs.get(id);
   if (!h) return null;

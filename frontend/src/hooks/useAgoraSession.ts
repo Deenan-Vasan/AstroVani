@@ -8,7 +8,7 @@ import AgoraRTC, {
 } from 'agora-rtc-sdk-ng';
 import type { BirthProfile } from '../types';
 import { isScriptedAgentPhrase } from '../lib/language';
-import { createAgoraRtcSession, speakAgoraAgent, startAgoraAgent, stopAgoraAgent, thinkAgoraAgent, updateAgentLanguage } from '../api';
+import { createAgoraRtcSession, renewRtcToken, speakAgoraAgent, startAgoraAgent, stopAgoraAgent, thinkAgoraAgent, updateAgentLanguage } from '../api';
 
 export type AgoraConnectionState = 'idle' | 'connecting' | 'connected' | 'error';
 export type TranscriptEvent = { speaker: 'user' | 'agent' | 'system'; text: string };
@@ -407,7 +407,17 @@ export function useAgoraSession(
 
       client.on('stream-message', (_uid, data) => handleDataStream(data));
 
-      await client.join(rtc.appId, rtc.channel, null, rtc.uid);
+      // Server-issued tokens expire. Ask the backend for a fresh one before that happens (and
+      // again if it already did), so a long session is not dropped. Demo mode has no token.
+      if (rtc.token) {
+        const renew = () => renewRtcToken(rtc.channel, rtc.uid)
+          .then(({ token }) => client.renewToken(token))
+          .catch(error => console.warn('[Agora RTC] token renewal failed:', error));
+        client.on('token-privilege-will-expire', renew);
+        client.on('token-privilege-did-expire', renew);
+      }
+
+      await client.join(rtc.appId, rtc.channel, rtc.token || null, rtc.uid);
       // Palmistry captures its frames from this same camera source rather than opening a
       // competing getUserMedia session, so the encoder profile also sets the ceiling on
       // palm-crease detail. 1080p_2 asks getUserMedia for 1920x1080 at 30fps, which is
